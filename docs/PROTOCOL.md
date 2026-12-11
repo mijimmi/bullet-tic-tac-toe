@@ -1,6 +1,6 @@
 # Protocol: TTT/1
 
-This is the contract between server and client. `common/protocol.h` holds the same constants in C. **If you change one, change the other in the same PR and tell the group.**
+This is the contract between server and client. `common/include/protocol.h` holds the same constants in C. **If you change one, change the other in the same PR and tell the group.**
 
 ## 1. Discovery (UDP)
 

@@ -26,11 +26,11 @@ Each client struct holds: socket, state (`ttt_conn_state`), nickname, a pointer 
 
 ## Who validates moves?
 
-**The server always does.** The client can check moves too, for instant feedback (graying out taken cells, for example), but the server's verdict is final. Both sides call the same functions in `common/board.c`, so the rules are written once.
+**The server always does.** The client can check moves too, for instant feedback (graying out taken cells, for example), but the server's verdict is final. Both sides call the same functions in `common/src/board.c`, so the rules are written once.
 
 ## Bullet clock
 
-The clocks live in `match.c`:
+The clocks live in `server/src/match.c`:
 
 - On each move: `mover_ms_left -= now - turn_started_ms`. If that is ≤ 0, the mover lost on time (even if the move was legal). Otherwise apply the move and start the opponent's clock.
 - `match_ms_until_timeout()` feeds the `select()` timeout. Without it, a player who simply stops moving would never lose on time.
@@ -38,16 +38,16 @@ The clocks live in `match.c`:
 
 ## Matchmaking and rating
 
-**Rating:** Elo (`common/rating.c`). New players start at 1200 with K = 32.
+**Rating:** Elo (`common/src/rating.c`). New players start at 1200 with K = 32.
 
 ```
 expected_a = 1 / (1 + 10^((rb - ra) / 400))
 ra' = ra + K * (score_a - expected_a)        score: win 1, draw 0.5, loss 0
 ```
 
-**Pairing** (`server/matchmaker.c`): go through the queue oldest-first. A player who has waited `t` seconds accepts an opponent within `100 + 50*t` rating points. Pair them with the closest-rated player inside that window. Choose X and O at random. A small playtest group still gets paired within a few seconds, and in a big lobby similar ratings meet.
+**Pairing** (`server/src/matchmaker.c`): go through the queue oldest-first. A player who has waited `t` seconds accepts an opponent within `100 + 50*t` rating points. Pair them with the closest-rated player inside that window. Choose X and O at random. A small playtest group still gets paired within a few seconds, and in a big lobby similar ratings meet.
 
-**Stats** (`server/players.c`): rating, wins, losses, draws, current win streak (reset on a loss or draw) and best streak. They are saved to `stats.txt` after every game and loaded at startup.
+**Stats** (`server/src/players.c`): rating, wins, losses, draws, current win streak (reset on a loss or draw) and best streak. They are saved to `stats.txt` after every game and loaded at startup.
 
 ## Client: one frame at a time, never blocking
 
@@ -62,10 +62,10 @@ The socket is non-blocking, and `connect()` is non-blocking too, so the window n
 
 ### Important: raylib and Winsock don't mix
 
-On Windows, `<winsock2.h>` (pulled in by `common/net.h`) and `raylib.h` both define names like `Rectangle`, `CloseWindow` and `DrawText`. A file that includes both will not compile. The rule:
+On Windows, `<winsock2.h>` (pulled in by `common/include/net.h`) and `raylib.h` both define names like `Rectangle`, `CloseWindow` and `DrawText`. A file that includes both will not compile. The rule:
 
-- `client/main.c` and the other UI files include `raylib.h` and `net_client.h`. They **never** include `net.h`.
-- `client/net_client.c` includes `net.h`. It **never** includes `raylib.h`.
+- `client/src/main.c` and the other UI files include `raylib.h` and `net/net_client.h`. They **never** include `net.h`.
+- `client/src/net/net_client.c` includes `net.h`. It **never** includes `raylib.h`.
 - `net_client.h` uses an opaque struct, so no socket types leak into UI code.
 
 ## Scenes (client)

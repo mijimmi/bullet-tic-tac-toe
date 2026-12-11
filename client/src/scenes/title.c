@@ -1,0 +1,482 @@
+#include "scenes/title.h"
+
+#include <math.h>
+#include <string.h>
+
+#include "gfx/backdrop.h"
+#include "rlgl.h"
+
+/* ---- Layout (on the SCREEN_W x SCREEN_H canvas; main.c scales it) -------- */
+
+#define LOGO_W      280.0f   /* logo files are 640 wide: drawn at this width */
+#define LOGO_Y      28.0f
+#define LOGO_TOCK_Y 323.0f   /* word offsets inside the 640-wide logo */
+#define LOGO_FOES_Y 596.0f
+
+/* The slash drawn through TICK, in logo_tick.png pixels: y = CUT_Y0 + CUT_SLOPE * x.
+ * Once the word lands, the top half slides down along it. */
+#define CUT_Y0      265.6f
+#define CUT_SLOPE   (-0.4154f)
+#define SLICE_DIST  22.0f    /* how far the top half slides, image pixels */
+#define SLICE_DELAY 0.04f    /* after TICK lands */
+#define SLICE_LEN   0.16f
+#define HIT_FLASH   0.18f    /* the word flashes white when it's cut or smashed */
+
+#define KNIGHT_H    600.0f
+#define SAMURAI_H   640.0f
+
+#define PANEL_Y     444.0f
+#define FIELD_X     160.0f
+#define FIELD_Y     486.0f
+#define FIELD_W     320.0f
+#define FIELD_H     54.0f
+#define BUTTON_Y    592.0f
+#define BUTTON_H    58.0f
+#define PLAY_SIZE   44.0f    /* header font size on the Play button */
+
+/* ---- Intro timing (seconds) ----------------------------------------------- */
+
+#define WORD_SLAM   0.30f    /* each logo word scales down onto the screen */
+#define TICK_AT     0.15f
+#define TOCK_AT     0.40f
+#define FOES_AT     0.65f
+#define FOES_IN     1.05f    /* characters slide in from the sides */
+#define FOES_SLIDE  0.55f
+#define UI_AT       1.35f    /* name box + button fade in */
+#define UI_FADE     0.35f
+#define INTRO_END   (UI_AT + UI_FADE)
+
+/* ---- Colors ---------------------------------------------------------------- */
+
+static const Color INK      = { 30, 22, 38, 255 };   /* outlines + shadows, like the logo */
+static const Color CREAM    = { 255, 240, 226, 255 };
+static const Color CORAL    = { 236, 104, 104, 255 };
+static const Color PLUM     = { 122, 38, 92, 255 };
+static const Color LAVENDER = { 150, 140, 255, 255 };
+
+static const Rectangle FIELD  = { FIELD_X, FIELD_Y, FIELD_W, FIELD_H };
+static const Rectangle BUTTON = { FIELD_X, BUTTON_Y, FIELD_W, BUTTON_H };
+
+/* ---- Helpers --------------------------------------------------------------- */
+
+static Texture2D load_art(const char *path)
+{
+    Texture2D tex = LoadTexture(path);
+    /* The art is stored at about 2x, so mipmaps keep it smooth when scaled down. */
+    GenTextureMipmaps(&tex);
+    SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
+    return tex;
+}
+
+static float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
+static float ease_out_cubic(float t) { t = 1.0f - t; return 1.0f - t * t * t; }
+
+static Color fade(Color c, float a) { c.a = (unsigned char)((float)c.a * clamp01(a)); return c; }
+
+static Color mix(Color a, Color b, float t)
+{
+    Color c;
+    c.r = (unsigned char)(a.r + (b.r - a.r) * t);
+    c.g = (unsigned char)(a.g + (b.g - a.g) * t);
+    c.b = (unsigned char)(a.b + (b.b - a.b) * t);
+    c.a = (unsigned char)(a.a + (b.a - a.a) * t);
+    return c;
+}
+
+static int is_nick_char(int ch)
+{
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+           (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
+}
+
+static void say(title_scene *t, const char *message, int shake)
+{
+    t->message = message;
+    t->message_time = 2.2f;
+    if (shake)
+        t->shake = 0.35f;
+}
+
+static void draw_font_centered(Font font, const char *text, float cx, float y, float size, float spacing, Color color)
+{
+    Vector2 m = MeasureTextEx(font, text, size, spacing);
+    DrawTextEx(font, text, (Vector2){ floorf(cx - m.x / 2), floorf(y) }, size, spacing, color);
+}
+
+static void draw_text_centered(const char *text, float cx, float y, float size, float spacing, Color color)
+{
+    Font font = GetFontDefault();
+    Vector2 m = MeasureTextEx(font, text, size, spacing);
+    DrawTextEx(font, text, (Vector2){ floorf(cx - m.x / 2), floorf(y) }, size, spacing, color);
+}
+
+/* ---- Intro + idle animation ------------------------------------------------ */
+
+/* 1 when a word has landed, 0 before it starts. */
+static float word_progress(float time, float start) { return clamp01((time - start) / WORD_SLAM); }
+
+/* Short screen shake right after each logo word lands. */
+static Vector2 impact_shake(float time)
+{
+    const float lands[3] = { TICK_AT + WORD_SLAM, TOCK_AT + WORD_SLAM, FOES_AT + WORD_SLAM };
+    float amp = 0.0f;
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        float since = time - lands[i];
+        if (since >= 0.0f && since < 0.2f)
+            amp = 7.0f * (1.0f - since / 0.2f);
+    }
+    return (Vector2){ sinf(time * 97.0f) * amp, cosf(time * 71.0f) * amp };
+}
+
+/* After the intro, TICK and TOCK take turns pulsing once a second,
+ * in time with the clock hand behind them. */
+static float tick_tock_pulse(float time, int which)
+{
+    float phase;
+    if (time < INTRO_END)
+        return 0.0f;
+    if (((int)floorf(time) & 1) != which)
+        return 0.0f;
+    phase = time - floorf(time);
+    return phase < 0.22f ? 1.0f - phase / 0.22f : 0.0f;
+}
+
+/* Where a logo word is on screen this frame (it slams down from big, then
+ * pulses); returns its opacity, 0 before it starts. */
+static float logo_word_rect(Texture2D tex, float y_offset, float time, float start, float pulse, Rectangle *dst)
+{
+    float p = word_progress(time, start);
+    float s = LOGO_W / 640.0f;
+    float h = (float)tex.height * s;
+    float scale = 1.0f + 1.3f * (1.0f - p) * (1.0f - p) * (1.0f - p) + 0.045f * pulse;
+    float cx = SCREEN_W / 2.0f, cy = LOGO_Y + y_offset * s + h / 2;
+
+    dst->width = LOGO_W * scale;
+    dst->height = h * scale;
+    dst->x = cx - dst->width / 2;
+    dst->y = cy - dst->height / 2;
+    return p;
+}
+
+static void draw_logo_word(Texture2D tex, float y_offset, float time, float start, float pulse)
+{
+    Rectangle dst;
+    float p = logo_word_rect(tex, y_offset, time, start, pulse, &dst);
+    if (p > 0.0f)
+        DrawTexturePro(tex, (Rectangle){ 0, 0, (float)tex.width, (float)tex.height }, dst,
+                       (Vector2){ 0, 0 }, 0.0f, fade(WHITE, p * 2.5f));
+}
+
+/* A four-cornered piece of a texture (corners in image pixels: top-left,
+ * bottom-left, bottom-right, top-right), drawn where the whole texture
+ * would fill dst, moved by off (screen pixels). */
+static void draw_texture_piece(Texture2D tex, Rectangle dst, const Vector2 uv[4], Vector2 off, Color tint)
+{
+    int i;
+    rlSetTexture(tex.id);
+    rlBegin(RL_QUADS);
+    rlColor4ub(tint.r, tint.g, tint.b, tint.a);
+    rlNormal3f(0.0f, 0.0f, 1.0f);
+    for (i = 0; i < 4; i++) {
+        rlTexCoord2f(uv[i].x / (float)tex.width, uv[i].y / (float)tex.height);
+        rlVertex2f(dst.x + uv[i].x * dst.width / (float)tex.width + off.x,
+                   dst.y + uv[i].y * dst.height / (float)tex.height + off.y);
+    }
+    rlEnd();
+    rlSetTexture(0);
+}
+
+/* TICK, cut in two along its slash: the top half slides down the cut. */
+static void draw_tick_sliced(const title_scene *t)
+{
+    Texture2D tex = t->tick;
+    float w = (float)tex.width, h = (float)tex.height;
+    float yl = CUT_Y0, yr = CUT_Y0 + CUT_SLOPE * w;
+    float since = t->time - (TICK_AT + WORD_SLAM + SLICE_DELAY);
+    float slide = SLICE_DIST * ease_out_cubic(clamp01(since / SLICE_LEN));
+    float n = sqrtf(1.0f + CUT_SLOPE * CUT_SLOPE);
+    const Vector2 top[4] = { { 0, 0 }, { 0, yl }, { w, yr }, { w, 0 } };
+    const Vector2 bottom[4] = { { 0, yl }, { 0, h }, { w, h }, { w, yr } };
+    Rectangle dst;
+    Vector2 off;
+    float p = logo_word_rect(tex, 0.0f, t->time, TICK_AT, tick_tock_pulse(t->time, 0), &dst);
+    float k = dst.width / w, flash;
+
+    if (p <= 0.0f)
+        return;
+    /* Down the slope is left along the cut. */
+    off = (Vector2){ -slide / n * k, -CUT_SLOPE * slide / n * k };
+
+    draw_texture_piece(tex, dst, bottom, (Vector2){ 0, 0 }, fade(WHITE, p * 2.5f));
+    draw_texture_piece(tex, dst, top, off, fade(WHITE, p * 2.5f));
+
+    flash = since >= 0.0f && since < HIT_FLASH ? 1.0f - since / HIT_FLASH : 0.0f;
+    if (flash > 0.0f) {
+        /* The word flashes, and the blade's streak runs along the cut. */
+        Vector2 a = { dst.x - 30.0f, dst.y + (yl - CUT_SLOPE * 30.0f / k) * k };
+        Vector2 b = { dst.x + dst.width + 30.0f, dst.y + (yr + CUT_SLOPE * 30.0f / k) * k };
+        BeginBlendMode(BLEND_ADDITIVE);
+        draw_texture_piece(tex, dst, bottom, (Vector2){ 0, 0 }, fade(WHITE, 0.55f * flash));
+        draw_texture_piece(tex, dst, top, off, fade(WHITE, 0.55f * flash));
+        EndBlendMode();
+        DrawLineEx(a, b, 4.0f * flash + 1.0f, fade(WHITE, flash));
+    }
+}
+
+/* TOCK: clean until it lands, then the knight's ring is smashed into it. */
+static void draw_tock_smashed(const title_scene *t)
+{
+    float since = t->time - (TOCK_AT + WORD_SLAM);
+    Texture2D tex = since >= 0.0f ? t->tock_smashed : t->tock;
+    Rectangle dst;
+    float p = logo_word_rect(tex, LOGO_TOCK_Y, t->time, TOCK_AT, tick_tock_pulse(t->time, 1), &dst);
+    Rectangle src = { 0, 0, (float)tex.width, (float)tex.height };
+
+    if (p <= 0.0f)
+        return;
+    DrawTexturePro(tex, src, dst, (Vector2){ 0, 0 }, 0.0f, fade(WHITE, p * 2.5f));
+    if (since >= 0.0f && since < HIT_FLASH) {
+        BeginBlendMode(BLEND_ADDITIVE);
+        DrawTexturePro(tex, src, dst, (Vector2){ 0, 0 }, 0.0f, fade(WHITE, 0.6f * (1.0f - since / HIT_FLASH)));
+        EndBlendMode();
+    }
+}
+
+static void draw_characters(const title_scene *t)
+{
+    float in = ease_out_cubic(clamp01((t->time - FOES_IN) / FOES_SLIDE));
+    Rectangle v = backdrop_view();
+
+    /* A window wider than the canvas has free space at the sides. Use it:
+     * move the two out from behind the logo and panel and draw them a bit
+     * bigger, feet planted near the bottom. At the canvas's own shape
+     * (room = 0) this is the original layout. */
+    float spare = fmaxf(0.0f, (v.width - SCREEN_W) / 2.0f);
+    float room = clamp01(spare / 320.0f);
+    float shift = 0.35f * fminf(spare, 320.0f);
+    float kh = KNIGHT_H * (1.0f + 0.18f * room), sh = SAMURAI_H * (1.0f + 0.12f * room);
+    float kw = (float)t->knight.width * kh / (float)t->knight.height;
+    float sw = (float)t->samurai.width * sh / (float)t->samurai.height;
+    float k_center = -58.0f + (float)t->knight.width * KNIGHT_H / (float)t->knight.height / 2.0f - shift;
+    float s_center = SCREEN_W + 52.0f - (float)t->samurai.width * SAMURAI_H / (float)t->samurai.height / 2.0f + shift;
+    float k_bottom = 704.0f + 8.0f * room, s_bottom = 674.0f + 38.0f * room;
+
+    /* Slide in from just past the window's edges (which can be past the canvas). */
+    float kx_out = v.x - kw - 20.0f, sx_out = v.x + v.width + 20.0f;
+    float kx = kx_out + (k_center - kw / 2.0f - kx_out) * in;
+    float sx = sx_out + (s_center - sw / 2.0f - sx_out) * in;
+    float ky = k_bottom - kh + sinf(t->time * 1.7f) * 4.0f;
+    float sy = s_bottom - sh + sinf(t->time * 2.1f + 1.3f) * 5.0f;
+
+    if (in <= 0.0f)
+        return;
+    DrawTexturePro(t->knight, (Rectangle){ 0, 0, (float)t->knight.width, (float)t->knight.height },
+                   (Rectangle){ kx, ky, kw, kh }, (Vector2){ 0, 0 }, 0.0f, WHITE);
+    DrawTexturePro(t->samurai, (Rectangle){ 0, 0, (float)t->samurai.width, (float)t->samurai.height },
+                   (Rectangle){ sx, sy, sw, sh }, (Vector2){ 0, 0 }, 0.0f, WHITE);
+}
+
+/* ---- Name box + Play button ------------------------------------------------ */
+
+static void draw_name_field(const title_scene *t, float a)
+{
+    Font font = GetFontDefault();
+    float shake = t->shake > 0.0f ? sinf(t->shake * 70.0f) * 9.0f * (t->shake / 0.35f) : 0.0f;
+    Rectangle box = { FIELD.x + shake, FIELD.y, FIELD.width, FIELD.height };
+    float size = 30.0f, spacing = 3.0f;
+    Vector2 m;
+    float tx, ty;
+
+    draw_text_centered("ENTER YOUR NAME", SCREEN_W / 2.0f, FIELD_Y - 30.0f, 20.0f, 3.0f, fade(CREAM, a));
+
+    DrawRectangleRec((Rectangle){ box.x - 5, box.y + 5, box.width, box.height }, fade(INK, a));
+    DrawRectangleRec(box, fade((Color){ 20, 14, 34, 255 }, a));
+    DrawRectangleLinesEx(box, 3.0f, fade(t->shake > 0.0f ? CORAL : LAVENDER, a));
+
+    if (t->nick_len == 0) {
+        m = MeasureTextEx(font, "nickname", 20.0f, 2.0f);
+        DrawTextEx(font, "nickname", (Vector2){ box.x + 18, floorf(box.y + (box.height - m.y) / 2) },
+                   20.0f, 2.0f, fade((Color){ 150, 140, 190, 255 }, a * 0.6f));
+        m.x = 0.0f;
+        m.y = 30.0f;
+    } else {
+        /* Long names drop to a smaller size so all 16 characters fit. */
+        m = MeasureTextEx(font, t->nick, size, spacing);
+        if (m.x > box.width - 70.0f) {
+            size = 20.0f;
+            spacing = 2.0f;
+            m = MeasureTextEx(font, t->nick, size, spacing);
+        }
+        DrawTextEx(font, t->nick, (Vector2){ box.x + 18, floorf(box.y + (box.height - m.y) / 2) },
+                   size, spacing, fade(WHITE, a));
+    }
+
+    /* Blinking caret. */
+    tx = box.x + 18 + m.x + (t->nick_len > 0 ? 3.0f : 0.0f);
+    ty = box.y + (box.height - 30.0f) / 2;
+    if (fmodf(t->time, 1.0f) < 0.55f)
+        DrawRectangleRec((Rectangle){ tx, ty, 3.0f, 30.0f }, fade(CORAL, a));
+
+    /* n/16 counter, right side of the box. */
+    {
+        const char *count = TextFormat("%d/%d", t->nick_len, TTT_MAX_NICK);
+        Vector2 cm = MeasureTextEx(font, count, 10.0f, 1.0f);
+        DrawTextEx(font, count, (Vector2){ box.x + box.width - cm.x - 12, box.y + box.height - cm.y - 8 },
+                   10.0f, 1.0f, fade((Color){ 150, 140, 190, 255 }, a));
+    }
+
+    if (t->message_time > 0.0f)
+        draw_text_centered(t->message, SCREEN_W / 2.0f, FIELD_Y + FIELD_H + 12.0f, 10.0f * 2, 2.0f,
+                           fade(CORAL, a * clamp01(t->message_time * 3.0f)));
+}
+
+static void draw_play_button(const title_scene *t, float a)
+{
+    int enabled = t->nick_len > 0;
+    int hover = enabled && CheckCollisionPointRec(GetMousePosition(), BUTTON);
+    int down = hover && IsMouseButtonDown(MOUSE_BUTTON_LEFT);
+    float lift = down ? 0.0f : (hover ? 3.0f : 1.5f);  /* button rises off its shadow */
+    Rectangle b = { BUTTON.x + lift, BUTTON.y - lift, BUTTON.width, BUTTON.height };
+    Color top = enabled ? PLUM : (Color){ 70, 60, 84, 255 };
+    Color bottom = enabled ? CORAL : (Color){ 104, 92, 116, 255 };
+
+    if (hover) {
+        top = mix(top, WHITE, 0.12f);
+        bottom = mix(bottom, WHITE, 0.12f);
+    }
+
+    DrawRectangleRec((Rectangle){ BUTTON.x - 6, BUTTON.y + 6, BUTTON.width, BUTTON.height }, fade(INK, a));
+    DrawRectangleGradientV((int)b.x, (int)b.y, (int)b.width, (int)b.height, fade(top, a), fade(bottom, a));
+    /* Lighter band across the lower part, like the stripe on the logo letters. */
+    DrawRectangle((int)b.x, (int)(b.y + b.height - 12), (int)b.width, 6,
+                  fade(enabled ? (Color){ 255, 255, 255, 40 } : (Color){ 255, 255, 255, 14 }, a));
+    DrawRectangleLinesEx(b, 3.0f, fade(INK, a));
+
+    /* Header font, with a hard drop shadow down-left like the logo letters. */
+    draw_font_centered(t->header_font, "PLAY", b.x + b.width / 2 - 3, b.y + (b.height - PLAY_SIZE) / 2 + 3,
+                       PLAY_SIZE, 6.0f, fade(INK, a));
+    draw_font_centered(t->header_font, "PLAY", b.x + b.width / 2, b.y + (b.height - PLAY_SIZE) / 2,
+                       PLAY_SIZE, 6.0f, fade(enabled ? CREAM : (Color){ 170, 160, 180, 255 }, a));
+}
+
+static void draw_panel(float a)
+{
+    Rectangle panel = { FIELD_X - 26, PANEL_Y, FIELD_W + 52, BUTTON_Y + BUTTON_H + 30 - PANEL_Y };
+    DrawRectangleRec((Rectangle){ panel.x - 8, panel.y + 8, panel.width, panel.height }, fade((Color){ 0, 0, 0, 90 }, a));
+    DrawRectangleRec(panel, fade((Color){ 14, 10, 26, 205 }, a));
+    DrawRectangleLinesEx(panel, 2.0f, fade((Color){ 255, 255, 255, 30 }, a));
+}
+
+/* ---- Public ---------------------------------------------------------------- */
+
+void title_load(title_scene *t)
+{
+    memset(t, 0, sizeof *t);
+    t->knight  = load_art("assets/sprites/char_knight.png");
+    t->samurai = load_art("assets/sprites/char_samurai.png");
+    t->tick    = load_art("assets/ui/logo_tick.png");
+    t->tock    = load_art("assets/ui/logo_tock.png");
+    t->tock_smashed = load_art("assets/ui/logo_tock_smashed.png");
+    t->foes    = load_art("assets/ui/logo_foes.png");
+
+    /* Loaded big and scaled down, so it stays sharp when the window is enlarged. */
+    t->header_font = LoadFontEx("assets/fonts/gomarice_no_continue.ttf", 96, NULL, 0);
+    GenTextureMipmaps(&t->header_font.texture);
+    SetTextureFilter(t->header_font.texture, TEXTURE_FILTER_TRILINEAR);
+}
+
+void title_unload(title_scene *t)
+{
+    UnloadTexture(t->knight);
+    UnloadTexture(t->samurai);
+    UnloadTexture(t->tick);
+    UnloadTexture(t->tock);
+    UnloadTexture(t->tock_smashed);
+    UnloadTexture(t->foes);
+    UnloadFont(t->header_font);
+}
+
+int title_update(title_scene *t, float dt)
+{
+    int ch, key;
+    int play = 0;
+    int typed_bad = 0;
+
+    t->time += dt;
+    if (t->shake > 0.0f)
+        t->shake -= dt;
+    if (t->message_time > 0.0f)
+        t->message_time -= dt;
+
+    /* Any key or click during the intro skips straight to the end of it. */
+    if (t->time < INTRO_END) {
+        if (GetKeyPressed() != 0 || IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            t->time = INTRO_END;
+        while (GetCharPressed() != 0) {}
+        return 0;
+    }
+
+    while ((ch = GetCharPressed()) != 0) {
+        if (!is_nick_char(ch))
+            typed_bad = 1;
+        else if (t->nick_len < TTT_MAX_NICK)
+            t->nick[t->nick_len++] = (char)ch;
+        else
+            say(t, "16 characters max", 1);
+    }
+    if (typed_bad)
+        say(t, "Letters, numbers, _ and - only", 1);
+
+    /* The key queue catches presses even when the key is released within
+     * the same frame, which IsKeyPressed() can miss. */
+    while ((key = GetKeyPressed()) != 0) {
+        if (key == KEY_ENTER || key == KEY_KP_ENTER)
+            play = 1;
+        else if (key == KEY_BACKSPACE && t->nick_len > 0)
+            t->nick[--t->nick_len] = '\0';
+    }
+    if (IsKeyPressedRepeat(KEY_BACKSPACE) && t->nick_len > 0)
+        t->nick[--t->nick_len] = '\0';
+    if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(), BUTTON))
+        play = 1;
+
+    if (CheckCollisionPointRec(GetMousePosition(), BUTTON) && t->nick_len > 0)
+        SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
+    else if (CheckCollisionPointRec(GetMousePosition(), FIELD))
+        SetMouseCursor(MOUSE_CURSOR_IBEAM);
+    else
+        SetMouseCursor(MOUSE_CURSOR_DEFAULT);
+
+    if (play && t->nick_len == 0) {
+        say(t, "Type a name first", 1);
+        play = 0;
+    }
+    if (play)
+        SetMouseCursor(MOUSE_CURSOR_DEFAULT);
+    return play;
+}
+
+void title_draw(const title_scene *t)
+{
+    Vector2 shake = impact_shake(t->time);
+    float ui = clamp01((t->time - UI_AT) / UI_FADE);
+
+    backdrop_draw(t->time);
+
+    /* Nudge on top of main.c's canvas scaling (BeginMode2D would replace it). */
+    rlPushMatrix();
+    rlTranslatef(shake.x, shake.y, 0.0f);
+    draw_characters(t);
+    draw_logo_word(t->foes, LOGO_FOES_Y, t->time, FOES_AT, 0.0f);
+    draw_tock_smashed(t);
+    draw_tick_sliced(t);
+    rlPopMatrix();
+
+    if (ui > 0.0f) {
+        draw_panel(ui);
+        draw_name_field(t, ui);
+        draw_play_button(t, ui);
+    }
+}

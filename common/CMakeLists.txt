@@ -1,11 +1,12 @@
 # Code shared by server and client. Must never include raylib.h.
+# Headers in include/ (public: server, client and tests use them), sources in src/.
 add_library(ttt_common STATIC
-    protocol.c
-    net.c
-    board.c
-    rating.c
+    src/protocol.c
+    src/net.c
+    src/board.c
+    src/rating.c
 )
-target_include_directories(ttt_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(ttt_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 ttt_set_warnings(ttt_common)
 
 if(WIN32)

@@ -27,24 +27,32 @@ Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (wire format) and [docs/ARCHITECTU
 ## Repo layout
 
 ```
-common/    shared by server + client (no raylib here)
-  protocol.h/.c   ports, commands, reply codes, line parsing
-  net.h/.c        sockets that work on macOS, Linux and Windows
-  board.h/.c      tic-tac-toe rules (used to validate moves)
-  rating.h/.c     Elo rating
-server/    ttt_server
-  main.c          command-line flags
-  server.c        select() loop, connections, command dispatch
-  discovery.c     UDP discovery responder
-  matchmaker.c    rating-based queue
-  match.c         one game: board + bullet clocks
-  players.c       stats store (rating, W/L/D, streaks) + save file
-client/    ttt_client
-  main.c          raylib window, scenes, drawing, input
-  net_client.c    discovery + non-blocking TCP (no raylib here)
-assets/    art, UI, fonts, sounds, music (see assets/README.md)
-tests/     unit tests (ctest)
-docs/      protocol, architecture, team split
+Every module keeps headers in include/ and sources in src/.
+
+common/              shared by server + client (no raylib here)
+  include/  src/
+    protocol         ports, commands, reply codes, line parsing
+    net              sockets that work on macOS, Linux and Windows
+    board            tic-tac-toe rules (used to validate moves)
+    rating           Elo rating
+server/              ttt_server
+  include/  src/
+    main.c           command-line flags
+    server           select() loop, connections, command dispatch
+    discovery        UDP discovery responder
+    matchmaker       rating-based queue
+    match            one game: board + bullet clocks
+    players          stats store (rating, W/L/D, streaks) + save file
+client/              ttt_client
+  src/main.c         window, scene switching, input
+  include/  src/     grouped the same way on both sides:
+    scenes/          one screen each: title (name + Play), intro (X slash, O smash)
+    gfx/             backdrop, lightning, fx (pixel-effect helpers)
+    net/             net_client: discovery + non-blocking TCP (no raylib here)
+assets/              art, UI, fonts, sounds, music (see assets/README.md)
+tests/               unit tests (ctest)
+tools/               asset scripts (make_tock_smash.py bakes the smashed TOCK)
+docs/                protocol, architecture, team split
 ```
 
 ## Building
