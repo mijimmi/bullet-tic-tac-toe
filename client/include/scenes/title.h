@@ -7,12 +7,15 @@
 
 #include "raylib.h"
 
+#include "gfx/rig.h"
+
 #include "protocol.h"
 
 typedef struct {
     Texture2D knight, samurai;
     Texture2D tick, tock, foes;   /* logo words, stacked */
     Texture2D tock_smashed;       /* TOCK with the circle smash, shown once it lands */
+    rig       knight_rig, samurai_rig;   /* plume, hammer, sleeves... lag and settle */
     Font      header_font;        /* No Continue: headers and big buttons */
 
     char  nick[TTT_MAX_NICK + 1]; /* only [A-Za-z0-9_-] gets typed in */
@@ -31,5 +34,10 @@ void title_unload(title_scene *t);
  * Play (or Enter) with a valid nickname; the name is in t->nick. */
 int  title_update(title_scene *t, float dt);
 void title_draw(const title_scene *t);
+
+/* Moves time and the characters' animation on without handling input
+ * (title_update does this itself; use it while something plays over the
+ * title). */
+void title_animate(title_scene *t, float dt);
 
 #endif

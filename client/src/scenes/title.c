@@ -244,7 +244,9 @@ static void draw_tock_smashed(const title_scene *t)
     }
 }
 
-static void draw_characters(const title_scene *t)
+/* Where the two characters are this frame (canvas pixels). Returns how far
+ * they've slid in, 0..1. */
+static float character_rects(const title_scene *t, Rectangle *k, Rectangle *sm)
 {
     float in = ease_out_cubic(clamp01((t->time - FOES_IN) / FOES_SLIDE));
     Rectangle v = backdrop_view();
@@ -262,20 +264,72 @@ static void draw_characters(const title_scene *t)
     float k_center = -58.0f + (float)t->knight.width * KNIGHT_H / (float)t->knight.height / 2.0f - shift;
     float s_center = SCREEN_W + 52.0f - (float)t->samurai.width * SAMURAI_H / (float)t->samurai.height / 2.0f + shift;
     float k_bottom = 704.0f + 8.0f * room, s_bottom = 674.0f + 38.0f * room;
+    float tm = t->time;
 
     /* Slide in from just past the window's edges (which can be past the canvas). */
     float kx_out = v.x - kw - 20.0f, sx_out = v.x + v.width + 20.0f;
-    float kx = kx_out + (k_center - kw / 2.0f - kx_out) * in;
-    float sx = sx_out + (s_center - sw / 2.0f - sx_out) * in;
-    float ky = k_bottom - kh + sinf(t->time * 1.7f) * 4.0f;
-    float sy = s_bottom - sh + sinf(t->time * 2.1f + 1.3f) * 5.0f;
+    /* Idle: the knight breathes slow and heavy, the samurai bobs lighter and
+     * quicker, both shifting their weight side to side a little. */
+    k->x = kx_out + (k_center - kw / 2.0f - kx_out) * in + sinf(tm * 0.85f) * 2.0f;
+    k->y = k_bottom - kh + sinf(tm * 1.7f) * 4.0f;
+    sm->x = sx_out + (s_center - sw / 2.0f - sx_out) * in + sinf(tm * 1.05f + 0.4f) * 2.5f;
+    sm->y = s_bottom - sh + sinf(tm * 2.1f + 1.3f) * 5.0f;
+    k->width = kw;
+    k->height = kh;
+    sm->width = sw;
+    sm->height = sh;
+    return in;
+}
 
-    if (in <= 0.0f)
+static void draw_characters(const title_scene *t)
+{
+    Rectangle k, sm;
+    if (character_rects(t, &k, &sm) <= 0.0f)
         return;
-    DrawTexturePro(t->knight, (Rectangle){ 0, 0, (float)t->knight.width, (float)t->knight.height },
-                   (Rectangle){ kx, ky, kw, kh }, (Vector2){ 0, 0 }, 0.0f, WHITE);
-    DrawTexturePro(t->samurai, (Rectangle){ 0, 0, (float)t->samurai.width, (float)t->samurai.height },
-                   (Rectangle){ sx, sy, sw, sh }, (Vector2){ 0, 0 }, 0.0f, WHITE);
+    rig_draw(&t->knight_rig, k, WHITE);
+    rig_draw(&t->samurai_rig, sm, WHITE);
+}
+
+/* The parts that move on their own, in each sprite's pixels. Heavy things
+ * (hammer, cape, hakama) are slow and damped; light ones (plume, crest,
+ * hair) are quick and springy, so they keep moving after the body stops. */
+static void build_rigs(title_scene *t)
+{
+    rig *k = &t->knight_rig, *s = &t->samurai_rig;
+
+    rig_init(k, t->knight);
+    /*         center               pivot                radius  Hz    damp  gain  max deg */
+    rig_add(k, (Vector2){ 300, 55 },   (Vector2){ 375, 125 },  115, 1.3f, 0.16f, 34, 10);  /* plume */
+    rig_add(k, (Vector2){ 120, 215 },  (Vector2){ 170, 390 },  175, 1.5f, 0.32f, 22, 5);   /* hammer head */
+    rig_add(k, (Vector2){ 100, 540 },  (Vector2){ 235, 350 },  115, 1.8f, 0.40f, 18, 4);   /* elbow */
+    rig_add(k, (Vector2){ 230, 335 },  (Vector2){ 275, 410 },  80,  2.3f, 0.35f, 18, 4);   /* shoulder pad */
+    rig_add(k, (Vector2){ 595, 335 },  (Vector2){ 560, 410 },  80,  2.3f, 0.35f, 18, 4);   /* shoulder pad */
+    rig_add(k, (Vector2){ 655, 570 },  (Vector2){ 600, 280 },  175, 0.9f, 0.28f, 24, 6);   /* cape, right */
+    rig_add(k, (Vector2){ 250, 1085 }, (Vector2){ 330, 820 },  195, 0.8f, 0.28f, 24, 6);   /* cape hem */
+
+    rig_init(s, t->samurai);
+    rig_add(s, (Vector2){ 440, 110 },  (Vector2){ 430, 205 },  95,  1.8f, 0.20f, 30, 8);   /* helmet crest */
+    rig_add(s, (Vector2){ 530, 360 },  (Vector2){ 500, 285 },  70,  1.6f, 0.18f, 30, 7);   /* hair */
+    rig_add(s, (Vector2){ 530, 120 },  (Vector2){ 500, 320 },  150, 1.3f, 0.30f, 20, 4);   /* raised arm */
+    rig_add(s, (Vector2){ 110, 220 },  (Vector2){ 230, 300 },  120, 1.4f, 0.30f, 20, 4);   /* other arm */
+    rig_add(s, (Vector2){ 590, 560 },  (Vector2){ 520, 300 },  150, 1.1f, 0.24f, 22, 4);   /* sword blade */
+    rig_add(s, (Vector2){ 170, 620 },  (Vector2){ 260, 560 },  110, 1.2f, 0.24f, 26, 6);   /* sash */
+    rig_add(s, (Vector2){ 470, 820 },  (Vector2){ 400, 600 },  170, 0.9f, 0.28f, 24, 5);   /* hakama */
+    rig_add(s, (Vector2){ 100, 960 },  (Vector2){ 180, 800 },  120, 1.2f, 0.30f, 22, 5);   /* bent leg */
+    rig_add(s, (Vector2){ 190, 1220 }, (Vector2){ 240, 1000 }, 150, 1.0f, 0.28f, 24, 6);   /* dangling foot */
+}
+
+void title_animate(title_scene *t, float dt)
+{
+    Rectangle k, sm;
+    Vector2 shake;
+
+    t->time += dt;
+    character_rects(t, &k, &sm);
+    /* The logo slamming down shakes the screen; the shake jolts them too. */
+    shake = impact_shake(t->time);
+    rig_update(&t->knight_rig, (Vector2){ k.x + shake.x, k.y + shake.y }, k.height / (float)t->knight.height, dt);
+    rig_update(&t->samurai_rig, (Vector2){ sm.x + shake.x, sm.y + shake.y }, sm.height / (float)t->samurai.height, dt);
 }
 
 /* ---- Name box + Play button ------------------------------------------------ */
@@ -380,6 +434,7 @@ void title_load(title_scene *t)
     t->tock    = load_art("assets/ui/logo_tock.png");
     t->tock_smashed = load_art("assets/ui/logo_tock_smashed.png");
     t->foes    = load_art("assets/ui/logo_foes.png");
+    build_rigs(t);
 
     /* Loaded big and scaled down, so it stays sharp when the window is enlarged. */
     t->header_font = LoadFontEx("assets/fonts/gomarice_no_continue.ttf", 96, NULL, 0);
@@ -404,7 +459,7 @@ int title_update(title_scene *t, float dt)
     int play = 0;
     int typed_bad = 0;
 
-    t->time += dt;
+    title_animate(t, dt);
     if (t->shake > 0.0f)
         t->shake -= dt;
     if (t->message_time > 0.0f)

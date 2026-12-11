@@ -163,7 +163,7 @@ int main(int argc, char **argv)
         case SCENE_LOGIN:
             if (playing_out) {
                 /* The title keeps animating under the slash + smash. */
-                title.time += dt;
+                title_animate(&title, dt);
                 if (intro_update(dt)) {
                     playing_out = 0;
                     current = SCENE_QUEUE;
