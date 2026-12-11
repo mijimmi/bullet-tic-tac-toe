@@ -9,7 +9,7 @@
  */
 #include "raylib.h"
 
-#include "net_client.h"
+#include "net/net_client.h"
 #include "protocol.h"
 
 #define SCREEN_W 640

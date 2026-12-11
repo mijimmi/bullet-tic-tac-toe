@@ -12,10 +12,14 @@ if(NOT raylib_FOUND)
     FetchContent_MakeAvailable(raylib)
 endif()
 
+# Headers in include/, sources in src/, both grouped the same way:
+#   scenes/  one screen each       gfx/  drawing and effects       net/  sockets
+# Include them by group: #include "net/net_client.h".
 add_executable(ttt_client
-    main.c        # raylib side: window, scenes, drawing, input
-    net_client.c  # socket side: discovery + TCP (never includes raylib.h)
+    src/main.c                # window, scene switching, input
+    src/net/net_client.c      # discovery + TCP (never includes raylib.h)
 )
+target_include_directories(ttt_client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(ttt_client PRIVATE ttt_common raylib)
 ttt_set_warnings(ttt_client)
 

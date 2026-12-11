@@ -1,5 +1,5 @@
 /* Do NOT include raylib.h in this file - see common/net.h. */
-#include "net_client.h"
+#include "net/net_client.h"
 
 #include <stdlib.h>
 

@@ -13,5 +13,5 @@
 ## Checklist
 
 - [ ] Builds without new warnings
-- [ ] If I changed `common/protocol.h`, I updated `docs/PROTOCOL.md`
+- [ ] If I changed `common/include/protocol.h`, I updated `docs/PROTOCOL.md`
 - [ ] No `raylib.h` and `net.h` in the same file
