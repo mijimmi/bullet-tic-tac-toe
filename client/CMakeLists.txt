@@ -22,6 +22,7 @@ add_executable(ttt_client
     src/gfx/backdrop.c        # code-drawn background shared by all scenes
     src/gfx/lightning.c       # the strike down the versus seam
     src/gfx/fx.c              # pixel-effect helpers (layers, inking, random)
+    src/gfx/post.c            # color grade + quantize filter over the whole frame
     src/net/net_client.c      # discovery + TCP (never includes raylib.h)
 )
 target_include_directories(ttt_client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)

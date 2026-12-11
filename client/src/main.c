@@ -6,8 +6,18 @@
  *
  * Usage: ttt_client [--server HOST:PORT]   (skip discovery, e.g. on
  *                                           networks that block broadcast)
+ *
+ * Keys: F11 borderless fullscreen, F2 color filter on/off.
+ *
+ * Dev aids (environment variables):
+ *   TTT_FILTER=0            start with the color filter off
+ *   TTT_SNAPSHOT=1.5,4      save snapshot_1500ms.png etc. next to the exe
+ *                           at those times (seconds since start), then quit
+ *                           after the last one; for checking visuals
  */
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 #include "raylib.h"
 #include "rlgl.h"
@@ -15,6 +25,7 @@
 #include "gfx/backdrop.h"
 #include "scenes/intro.h"
 #include "gfx/lightning.h"
+#include "gfx/post.h"
 #include "net/net_client.h"
 #include "protocol.h"
 #include "scenes/title.h"
@@ -83,6 +94,20 @@ int main(int argc, char **argv)
     float scene_time = 0.0f;
     int   playing_out = 0;     /* Play was pressed: the slash + smash runs over the title */
     float whiteout = 0.0f;     /* white flash fading out after the intro or a transition */
+    float run_time = 0.0f;
+    float snaps[16];
+    int   snap_n = 0, snap_i = 0;
+    const char *snap_env = getenv("TTT_SNAPSHOT");
+    const char *filter_env = getenv("TTT_FILTER");
+
+    if (snap_env) {
+        const char *p = snap_env;
+        while (*p && snap_n < 16) {
+            snaps[snap_n++] = (float)strtod(p, (char **)&p);
+            while (*p == ',' || *p == ' ')
+                p++;
+        }
+    }
 
     (void)argc; (void)argv; /* TODO(client): parse --server */
 
@@ -97,6 +122,9 @@ int main(int argc, char **argv)
 
     title_load(&title);
     lightning_init();
+    post_init();
+    if (filter_env && filter_env[0] == '0')
+        post_toggle();
     intro_start(0);
     net = net_client_create();
 
@@ -106,11 +134,14 @@ int main(int argc, char **argv)
         canvas_fit fit = fit_canvas();
 
         scene_time += dt;
+        run_time += dt;
         whiteout = fmaxf(0.0f, whiteout - dt / 0.4f);
         if (current != SCENE_INTRO)   /* the first strike should land on the title */
             lightning_update(dt);
         if (IsKeyPressed(KEY_F11))
             ToggleBorderlessWindowed();
+        if (IsKeyPressed(KEY_F2))
+            post_toggle();
 
         /* 1. Network: drain everything that arrived this frame. */
         while (net && net_client_poll(net, &msg) == 1) {
@@ -160,6 +191,7 @@ int main(int argc, char **argv)
             intro_prerender();
         else
             lightning_prerender();
+        post_begin();            /* the frame goes to the color filter, not straight to the screen */
         ClearBackground(BLACK);
         rlPushMatrix();
         rlTranslatef(fit.x, fit.y, 0.0f);
@@ -187,10 +219,23 @@ int main(int argc, char **argv)
             DrawRectangleRec(backdrop_view(), Fade(WHITE, whiteout));
 
         rlPopMatrix();
+        post_end(fit.scale);
+
+        if (snap_i < snap_n && run_time >= snaps[snap_i]) {
+            char name[64];
+            snprintf(name, sizeof name, "snapshot_%dms.png", (int)(snaps[snap_i] * 1000.0f + 0.5f));
+            rlDrawRenderBatchActive();
+            TakeScreenshot(name);
+            if (++snap_i == snap_n) {
+                EndDrawing();
+                break;
+            }
+        }
         EndDrawing();
     }
 
     intro_unload();
+    post_unload();
     lightning_unload();
     title_unload(&title);
     net_client_destroy(net);
