@@ -14,10 +14,13 @@
  *   TTT_SNAPSHOT=1.5,4      save snapshot_1500ms.png etc. next to the exe
  *                           at those times (seconds since start), then quit
  *                           after the last one; for checking visuals
+ *   TTT_AUTOPLAY=x|o        on the title, type "Tester" and press Play by
+ *                           itself, with the X (or O) transition
  */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "raylib.h"
 #include "rlgl.h"
@@ -99,6 +102,7 @@ int main(int argc, char **argv)
     int   snap_n = 0, snap_i = 0;
     const char *snap_env = getenv("TTT_SNAPSHOT");
     const char *filter_env = getenv("TTT_FILTER");
+    const char *autoplay = getenv("TTT_AUTOPLAY");
 
     if (snap_env) {
         const char *p = snap_env;
@@ -125,7 +129,7 @@ int main(int argc, char **argv)
     post_init();
     if (filter_env && filter_env[0] == '0')
         post_toggle();
-    intro_start(0);
+    intro_start(INTRO_FULL);
     net = net_client_create();
 
     while (!WindowShouldClose()) {
@@ -166,14 +170,23 @@ int main(int argc, char **argv)
                     scene_time = 0.0f;
                     whiteout = 1.0f;
                 }
-            } else if (title_update(&title, dt)) {
+            } else if (title_update(&title, dt) ||
+                       (autoplay && title.time > 2.0f && title.nick_len == 0)) {
+                if (title.nick_len == 0) {   /* TTT_AUTOPLAY */
+                    strcpy(title.nick, "Tester");
+                    title.nick_len = (int)strlen(title.nick);
+                }
                 /* TODO(networking): these only go out once net_client
                  * connects (discovery + connect happen before this). */
                 if (net) {
                     net_client_send(net, TextFormat("LOGIN %s", title.nick));
                     net_client_send(net, "JOIN");
                 }
-                intro_start(1);
+                /* Half the show each time: the X or the O, at random. */
+                if (autoplay)
+                    intro_start(autoplay[0] == 'o' ? INTRO_O : INTRO_X);
+                else
+                    intro_start(GetRandomValue(0, 1) ? INTRO_X : INTRO_O);
                 playing_out = 1;
             }
             break;

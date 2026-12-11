@@ -12,20 +12,39 @@
 
 /* ---- Timeline (seconds) ----------------------------------------------------- */
 
-#define GLINT_AT      0.18f   /* light catches the blade */
-#define SLASH1_AT     0.35f   /* top-left to bottom-right */
-#define SLASH2_AT     0.68f   /* top-right to bottom-left */
-#define SWEEP         0.09f   /* how long one cut takes to cross */
-#define CHARGE_AT     1.12f   /* a target ring closes in where the hammer will land */
-#define SMASH_AT      1.42f
-#define CLASH_AT      2.05f   /* X and O flare together */
-#define WHITEOUT_AT   2.38f
-#define END_AT        2.68f
+/* When each beat happens. The opening runs them all; after Play only the
+ * X or only the O runs, on a shorter timeline (see intro_start). A beat
+ * that doesn't happen is set to NEVER. */
+typedef struct {
+    float start;      /* where t begins (skips any lead-in) */
+    float speed;      /* 1 = real time */
+    float glint;      /* light catches the blade */
+    float slash1;     /* top-left to bottom-right */
+    float slash2;     /* top-right to bottom-left */
+    float charge;     /* a target ring closes in where the hammer will land */
+    float smash;
+    float clash;      /* X and O flare together */
+    float whiteout;
+    float end;
+} timeline;
 
-/* After Play the same beats run as a transition: it starts at the blade's
- * glint (no lead-in) and plays faster, so the click answers at once. */
-#define PLAY_START    0.26f
-#define PLAY_SPEED    1.7f
+#define NEVER 1.0e6f
+
+static const timeline FULL = { 0.0f, 1.0f, 0.18f, 0.35f, 0.68f, 1.12f, 1.42f, 2.05f, 2.38f, 2.68f };
+static const timeline X_ONLY = { 0.26f, 1.4f, 0.18f, 0.35f, 0.68f, NEVER, NEVER + 1.0f, NEVER, 1.05f, 1.35f };
+static const timeline O_ONLY = { 0.12f, 1.4f, NEVER, NEVER, NEVER, 0.15f, 0.45f, NEVER, 1.10f, 1.40f };
+
+static timeline beat;
+
+#define GLINT_AT      (beat.glint)
+#define SLASH1_AT     (beat.slash1)
+#define SLASH2_AT     (beat.slash2)
+#define SWEEP         0.09f   /* how long one cut takes to cross */
+#define CHARGE_AT     (beat.charge)
+#define SMASH_AT      (beat.smash)
+#define CLASH_AT      (beat.clash)
+#define WHITEOUT_AT   (beat.whiteout)
+#define END_AT        (beat.end)
 
 #define CENTER_X 320.0f
 #define CENTER_Y 340.0f
@@ -311,12 +330,12 @@ static void smash_lands(void)
 
 /* ---- Public: lifecycle + update ---------------------------------------------- */
 
-void intro_start(int over_title)
+void intro_start(intro_mode mode)
 {
-    overlay = over_title;
+    beat = mode == INTRO_X ? X_ONLY : (mode == INTRO_O ? O_ONLY : FULL);
+    overlay = mode != INTRO_FULL;
     t = real_t = hitstop = 0.0f;
-    if (overlay)
-        t = PLAY_START;
+    t = beat.start;
     shake_amp = shake_until = shake_len = 0.0f;
     flash_red = flash_white = 0.0f;
     memset(fired, 0, sizeof fired);
@@ -342,8 +361,7 @@ int intro_update(float dt)
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
         return 1;
 
-    if (overlay)
-        dt *= PLAY_SPEED;   /* everything (cuts, freezes, flashes, sparks) runs faster */
+    dt *= beat.speed;   /* everything (cuts, freezes, flashes, sparks) at the same pace */
     real_t += dt;
     if (hitstop > 0.0f) {
         hitstop -= dt;
