@@ -41,4 +41,13 @@ int ui_clicked(Rectangle r);
 int ui_button(Rectangle r, const char *label, Font font, float size, const ui_icon *icon,
               Color top, Color bottom, float alpha);
 
+/* Text in the default font centered on cx, with a hard ink shadow
+ * down-left like the title's labels. */
+void ui_shadow_text(const char *s, float cx, float y, float size, Color c, float alpha);
+
+/* A tick box with label to its right; box is the square. */
+void      ui_checkbox_draw(Rectangle box, const char *label, float size, int on, float alpha);
+/* The clickable area: the box and its label (pass it to ui_clicked). */
+Rectangle ui_checkbox_rect(Rectangle box, const char *label, float size);
+
 #endif

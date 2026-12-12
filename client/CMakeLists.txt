@@ -20,12 +20,14 @@ add_executable(ttt_client
     src/scenes/title.c        # title screen: logo, characters, nickname, Play
     src/scenes/intro.c        # X slash + O smash: the opening, and the Play transition
     src/scenes/queue.c        # "finding a foe": your stats, LEAVE
+    src/scenes/match_found.c  # "match found": both players, X/O coin flip, READY
     src/gfx/backdrop.c        # code-drawn background shared by all scenes
     src/gfx/lightning.c       # the strike down the versus seam
     src/gfx/fx.c              # pixel-effect helpers (layers, inking, random)
     src/gfx/rig.c             # spring-driven secondary motion for character sprites
     src/gfx/post.c            # color grade + quantize filter over the whole frame
     src/gfx/ui.c              # shared menu look: palette, pixel icons, buttons
+    src/gfx/stats.c           # streak / wins / draws / losses row
     src/net/net_client.c      # discovery + TCP (never includes raylib.h)
     src/net/profile.c         # your rating, wins, losses, streak from the server
 )

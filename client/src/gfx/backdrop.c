@@ -33,11 +33,44 @@ static const side_palette SAMURAI = {
 };
 
 static Rectangle view = { 0, 0, SCREEN_W, SCREEN_H };
+static float takeover;   /* -1..1, see backdrop_set_takeover */
+static float push;       /* the same, in canvas px the seam has moved */
 
-void backdrop_set_view(Rectangle v) { view = v; }
+/* The seam where it would be with no takeover. */
+static float rest_seam_x(float y) { return SEAM_TOP + (SEAM_BOTTOM - SEAM_TOP) * y / SCREEN_H; }
+
+/* Pixels the seam must move for one side to cover the whole view, with
+ * the lightning's wander and its glow kept out of sight too. */
+static float push_for(float amount)
+{
+    float top = rest_seam_x(view.y), bottom = rest_seam_x(view.y + view.height);
+    if (amount > 0.0f)
+        return amount * (view.x + view.width - fminf(top, bottom) + SEAM_CLEAR + 40.0f);
+    return amount * (fmaxf(top, bottom) - view.x + SEAM_CLEAR + 40.0f);
+}
+
+/* Moves the seam to match takeover and the current view. */
+static void update_push(void)
+{
+    float p = push_for(takeover);
+    if (p != push) {
+        lightning_shift(p - push);
+        push = p;
+    }
+}
+
+void backdrop_set_view(Rectangle v) { view = v; update_push(); }
 Rectangle backdrop_view(void) { return view; }
 
-float backdrop_seam_x(float y) { return SEAM_TOP + (SEAM_BOTTOM - SEAM_TOP) * y / SCREEN_H; }
+float backdrop_seam_x(float y) { return rest_seam_x(y) + push; }
+
+void backdrop_set_takeover(float amount)
+{
+    takeover = amount < -1.0f ? -1.0f : (amount > 1.0f ? 1.0f : amount);
+    update_push();
+}
+
+float backdrop_takeover(void) { return takeover; }
 
 /* ---- Helpers --------------------------------------------------------------- */
 
@@ -82,7 +115,9 @@ static void draw_triangle_any(Vector2 a, Vector2 b, Vector2 c, Color col)
 /* Background color of one side, d pixels from the seam at height y. */
 static Color side_color(const side_palette *p, float d, float y, float energy)
 {
-    float t = fx_clamp01(d / 300.0f);
+    /* The light spreads out as one side takes the whole view, so it stays lit
+     * after the seam has gone off the edge. */
+    float t = fx_clamp01(d / (300.0f + 520.0f * fabsf(takeover)));
     Color c = t < 0.4f ? fx_mix(p->hot, p->mid, t / 0.4f) : fx_mix(p->mid, p->edge, (t - 0.4f) / 0.6f);
     float shade = 1.0f - 0.35f * fx_clamp01((y - 300.0f) / 500.0f) - 0.18f * fx_clamp01((300.0f - y) / 400.0f);
 
@@ -151,8 +186,9 @@ static void draw_x(Vector2 c, float size, float rot, float thick, Color col)
  * solid inner ring. Strikes make it swell. */
 static void draw_knight_emblem(float time, float energy)
 {
-    Vector2 c = { 140.0f, 330.0f };
-    float r = 214.0f * (1.0f + 0.02f * sinf(time * 1.3f) + 0.05f * energy);
+    /* Carried off with its side, or moved to the middle when it wins. */
+    Vector2 c = { push < 0.0f ? 140.0f + push : 140.0f + 180.0f * takeover, 330.0f };
+    float r = 214.0f * (1.0f + 0.02f * sinf(time * 1.3f) + 0.05f * energy + 0.12f * fmaxf(0.0f, takeover));
     float spin = time * 9.0f;
     int i;
 
@@ -166,8 +202,8 @@ static void draw_knight_emblem(float time, float energy)
 /* A huge pale X behind the samurai, rocking slightly. */
 static void draw_samurai_emblem(float time, float energy)
 {
-    Vector2 c = { 520.0f, 330.0f };
-    float s = 170.0f * (1.0f + 0.02f * sinf(time * 1.1f + 1.0f) + 0.05f * energy);
+    Vector2 c = { push > 0.0f ? 520.0f + push : 520.0f + 200.0f * takeover, 330.0f };
+    float s = 170.0f * (1.0f + 0.02f * sinf(time * 1.1f + 1.0f) + 0.05f * energy + 0.15f * fmaxf(0.0f, -takeover));
     draw_x(c, s, 0.06f * sinf(time * 0.9f), 46.0f, fx_alpha(WHITE, 0.075f + 0.05f * energy));
     draw_x(c, s * 0.55f, 0.06f * sinf(time * 0.9f), 10.0f, fx_alpha(WHITE, 0.06f + 0.04f * energy));
 }
@@ -294,7 +330,10 @@ static void draw_vignette(void)
 
 void backdrop_draw(float time)
 {
-    float energy = lightning_energy();
+    /* As one side takes over, the clash dies down: once it has the whole
+     * view there is no seam, so no lightning and no flashes from it. */
+    float calm = 1.0f - fabsf(takeover);
+    float energy = lightning_energy() * calm;
 
     /* Knight side with its pattern, then the samurai side on top: it covers
      * anything of the knight's that spilled over the seam. */
@@ -308,5 +347,6 @@ void backdrop_draw(float time)
     draw_speed_lines(time, energy);
     draw_clock(time);
     draw_vignette();
-    lightning_draw();
+    if (calm > 0.001f)
+        lightning_draw();
 }

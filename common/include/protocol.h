@@ -22,6 +22,9 @@
 /* ---- Bullet-time settings (server is authoritative) -------------------- */
 
 #define TTT_CLOCK_MS          6000    /* each player's clock per game     */
+#define TTT_READY_MS          10000   /* after 220 MATCH, both must send
+                                         READY within this or the match is
+                                         called off                       */
 #define TTT_REQUEUE_DELAY_MS  1500    /* pause on result screen, then the
                                          server queues the next game      */
 
@@ -40,6 +43,7 @@ typedef enum {
     TTT_CMD_JOIN,    /* JOIN            enter the matchmaking queue       */
     TTT_CMD_LEAVE,   /* LEAVE           leave the queue (stop auto-queue) */
     TTT_CMD_MOVE,    /* MOVE <cell>     cell is 0..8, row-major           */
+    TTT_CMD_READY,   /* READY           accept the match you were paired in */
     TTT_CMD_STATS,   /* STATS [nick]                                      */
     TTT_CMD_PING,    /* PING                                              */
     TTT_CMD_QUIT     /* QUIT                                              */
@@ -56,6 +60,7 @@ typedef enum {
     TTT_OK_LEFT_QUEUE    = 211, /* 211 LEFT_QUEUE                          */
     TTT_OK_BYE           = 221, /* 221 BYE                                 */
     TTT_EV_MATCH         = 220, /* 220 MATCH <X|O> <opp> <opp_rating> <ms> */
+    TTT_EV_OPP_READY     = 222, /* 222 OPP_READY                           */
     TTT_EV_BOARD         = 230, /* 230 BOARD <cells> <turn> <x_ms> <o_ms>  */
     TTT_EV_RESULT        = 240, /* 240 RESULT <WIN|LOSS|DRAW> <reason>
                                             <new_rating> <delta>           */
@@ -80,6 +85,7 @@ typedef enum {
     TTT_STATE_CONNECTED = 0, /* TCP open, no LOGIN yet                     */
     TTT_STATE_LOBBY,         /* logged in, not queued                      */
     TTT_STATE_WAITING,       /* in the matchmaking queue                   */
+    TTT_STATE_MATCHED,       /* paired, waiting for both READY             */
     TTT_STATE_IN_GAME        /* playing a match                            */
 } ttt_conn_state;
 

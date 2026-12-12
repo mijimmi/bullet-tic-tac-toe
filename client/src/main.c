@@ -17,7 +17,10 @@
  *                           after the last one; for checking visuals
  *   TTT_AUTOPLAY=x|o        on the title, type "Tester" and press Play by
  *                           itself, with the X (or O) transition; with no
- *                           server, the queue screen shows made-up stats
+ *                           server, the queue screen shows made-up stats,
+ *                           finds a made-up foe after 2.5 s and you get
+ *                           X (or O); the foe readies up ~3.4 s in
+ *   TTT_AUTOREADY=1         start with the AUTO-READY box ticked
  */
 #include <math.h>
 #include <stdio.h>
@@ -29,6 +32,7 @@
 
 #include "gfx/backdrop.h"
 #include "scenes/intro.h"
+#include "scenes/match_found.h"
 #include "gfx/lightning.h"
 #include "gfx/post.h"
 #include "net/net_client.h"
@@ -42,6 +46,7 @@ typedef enum {
     SCENE_INTRO,    /* X slash + O smash on black, then the title       */
     SCENE_LOGIN,    /* type nickname, press Play        -> LOGIN, JOIN   */
     SCENE_QUEUE,    /* "finding opponent..."            <- 220 MATCH     */
+    SCENE_MATCH,    /* both players, coin flip for X/O  -> READY         */
     SCENE_GAME,     /* board + both clocks, click cells -> MOVE <cell>   */
     SCENE_RESULT    /* win/loss/draw + rating delta, auto back to QUEUE  */
 } scene;
@@ -98,6 +103,9 @@ int main(int argc, char **argv)
     net_client *net;
     title_scene title;
     player_profile profile;
+    player_profile foe;        /* the opponent on the match-found screen */
+    match_found mf;
+    int   auto_ready = 0;      /* the AUTO-READY box; kept between matches */
     char  logged_in_as[TTT_MAX_NICK + 1] = "";   /* the nick we sent LOGIN with, if any */
     float scene_time = 0.0f;
     int   playing_out = 0;     /* Play was pressed: the slash + smash runs over the title */
@@ -108,6 +116,7 @@ int main(int argc, char **argv)
     const char *snap_env = getenv("TTT_SNAPSHOT");
     const char *filter_env = getenv("TTT_FILTER");
     const char *autoplay = getenv("TTT_AUTOPLAY");
+    const char *autoready_env = getenv("TTT_AUTOREADY");
 
     if (snap_env) {
         const char *p = snap_env;
@@ -138,6 +147,10 @@ int main(int argc, char **argv)
     intro_start(INTRO_FULL);
     net = net_client_create();
     profile_reset(&profile, "");
+    profile_reset(&foe, "");
+    memset(&mf, 0, sizeof mf);
+    if (autoready_env && autoready_env[0] == '1')
+        auto_ready = 1;
 
     while (!WindowShouldClose()) {
         net_message msg;
@@ -154,10 +167,83 @@ int main(int argc, char **argv)
         if (IsKeyPressed(KEY_F2))
             post_toggle();
 
-        /* 1. Network: drain everything that arrived this frame. */
-        while (net && net_client_poll(net, &msg) == 1) {
-            profile_apply(&profile, &msg);   /* WELCOME, STATS, RESULT carry our numbers */
-            /* TODO(client): switch (msg.code) -> update state / scene */
+        /* 1. Network: drain everything that arrived this frame. With no
+         * server, TTT_AUTOPLAY makes up the messages a match would bring. */
+        {
+            net_message fake[2];
+            int fake_n = 0, fake_i = 0;
+
+            if (autoplay && !(net && net_client_is_connected(net))) {
+                if (current == SCENE_QUEUE && scene_time >= 2.5f && scene_time - dt < 2.5f) {
+                    fake[0].code = TTT_EV_MATCH;
+                    snprintf(fake[0].text, sizeof fake[0].text, "MATCH %c Rival 1040 6000", autoplay[0] == 'o' ? 'O' : 'X');
+                    fake[1].code = TTT_OK_STATS;
+                    snprintf(fake[1].text, sizeof fake[1].text, "STATS Rival 1040 9 7 2 3 5");
+                    fake_n = 2;
+                } else if (current == SCENE_MATCH && !mf.foe_ready && mf.time >= 3.4f) {
+                    fake[0].code = TTT_EV_OPP_READY;
+                    snprintf(fake[0].text, sizeof fake[0].text, "OPP_READY");
+                    fake_n = 1;
+                } else if (current == SCENE_MATCH && mf.time >= TTT_READY_MS / 1000.0f && !(mf.you_ready && mf.foe_ready)) {
+                    /* What the server does when time runs out. */
+                    fake[0].code = mf.you_ready ? TTT_OK_QUEUED : TTT_OK_LEFT_QUEUE;
+                    snprintf(fake[0].text, sizeof fake[0].text, mf.you_ready ? "QUEUED" : "LEFT_QUEUE");
+                    fake_n = 1;
+                }
+            }
+
+            for (;;) {
+                if (fake_i < fake_n)
+                    msg = fake[fake_i++];
+                else if (!(net && net_client_poll(net, &msg) == 1))
+                    break;
+                profile_apply(&profile, &msg);   /* WELCOME, STATS, RESULT carry our numbers */
+
+                switch (msg.code) {
+                case TTT_EV_MATCH:
+                    if (current == SCENE_QUEUE && match_found_start(&mf, msg.text)) {
+                        profile_reset(&foe, mf.foe_nick);
+                        foe.rating = mf.foe_rating;
+                        if (net)
+                            net_client_send(net, TextFormat("STATS %s", mf.foe_nick));
+                        current = SCENE_MATCH;
+                        scene_time = 0.0f;
+                        whiteout = 0.7f;
+                    }
+                    break;
+                case TTT_OK_STATS:
+                    if (foe.nick[0])
+                        profile_apply(&foe, &msg);   /* only takes it if it's about them */
+                    break;
+                case TTT_EV_OPP_READY:
+                    if (current == SCENE_MATCH)
+                        match_found_foe_ready(&mf);
+                    break;
+                case TTT_EV_BOARD:
+                    /* Both were ready: the game is on. */
+                    if (current == SCENE_MATCH) {
+                        current = SCENE_GAME;
+                        scene_time = 0.0f;
+                    }
+                    /* TODO(client): hand the board to the game scene. */
+                    break;
+                case TTT_OK_QUEUED:
+                    if (current == SCENE_MATCH) {   /* the foe didn't ready up: back in line */
+                        current = SCENE_QUEUE;
+                        scene_time = 0.0f;
+                    }
+                    break;
+                case TTT_OK_LEFT_QUEUE:
+                    if (current == SCENE_MATCH) {   /* we didn't ready up in time */
+                        current = SCENE_LOGIN;
+                        whiteout = 0.6f;
+                    }
+                    break;
+                default:
+                    /* TODO(client): the rest -> update state / scene */
+                    break;
+                }
+            }
         }
 
         /* 2. Update the current scene. */
@@ -226,11 +312,21 @@ int main(int argc, char **argv)
                 whiteout = 0.6f;
             }
             break;
+        case SCENE_MATCH:
+            if (match_found_update(&mf, dt, &auto_ready) && net)
+                net_client_send(net, "READY");
+            break;
         case SCENE_GAME:
+            match_found_animate(&mf, dt);   /* lets the backdrop push finish */
+            /* TODO(client) */
+            break;
         case SCENE_RESULT:
             /* TODO(client) */
             break;
         }
+
+        /* Your side owns the backdrop from the coin flip into the game. */
+        backdrop_set_takeover(current == SCENE_MATCH || current == SCENE_GAME ? match_found_takeover(&mf) : 0.0f);
 
         /* 3. Draw it. */
         BeginDrawing();
@@ -257,7 +353,12 @@ int main(int argc, char **argv)
         case SCENE_QUEUE:
             queue_draw(&profile, scene_time);
             break;
+        case SCENE_MATCH:
+            match_found_draw(&mf, &profile, &foe, auto_ready);
+            break;
         case SCENE_GAME:
+            backdrop_draw(scene_time);   /* TODO(client): the board and clocks */
+            break;
         case SCENE_RESULT:
             /* TODO(client) */
             break;
