@@ -3,6 +3,254 @@
 #include <math.h>
 #include <string.h>
 
+/* ---- Text on the pixel grid ------------------------------------------------------
+ * Three tiers, picked by the size asked for:
+ *   size < 20   SMALL: monogram, 2 canvas px per font pixel (capitals 14 px)
+ *   size < 40   BODY:  Born2bSporty at one font pixel per game pixel (capitals 9)
+ *   size >= 40  BIG:   No Continue at the size asked (a smooth display face)
+ * Text is centered in a box `size` tall starting at pos.y, as before, and
+ * its position snaps to the grid. */
+
+#define BODY_FILE "assets/fonts/Born2bSportyFS.otf"
+#define BIG_FILE  "assets/fonts/gomarice_no_continue.ttf"
+#define BODY_RASTER 72      /* Born2bSporty is 18 px a line per font pixel: 4 texels each */
+#define BODY_DRAW   54.0f   /* drawn so one font pixel is 3 canvas px */
+#define BIG_RASTER  96
+#define SMALL_BELOW 20.0f
+#define BIG_FROM    40.0f
+
+static Font body, big;
+static int body_owned, big_owned;
+static float body_cap_top, body_cap_h;   /* canvas px from the draw position, at BODY_DRAW */
+
+float ui_snap(float v) { return roundf(v / UI_PX) * UI_PX; }
+
+Rectangle ui_snap_rect(Rectangle r)
+{
+    return (Rectangle){ ui_snap(r.x), ui_snap(r.y), ui_snap(r.width), ui_snap(r.height) };
+}
+
+static Font load_or_default(const char *file, int size, int *owned)
+{
+    Font f = LoadFontEx(file, size, NULL, 0);
+    *owned = f.texture.id != 0 && f.texture.id != GetFontDefault().texture.id;
+    if (!*owned) {
+        TraceLog(LOG_WARNING, "ui: %s didn't load, using the built-in font", file);
+        f = GetFontDefault();
+    }
+    return f;
+}
+
+Font ui_font(void)
+{
+    if (body.texture.id == 0) {
+        body = load_or_default(BODY_FILE, BODY_RASTER, &body_owned);
+        SetTextureFilter(body.texture, TEXTURE_FILTER_POINT);   /* hard font pixels */
+        {
+            int h = GetGlyphIndex(body, 'H');
+            float k = BODY_DRAW / (float)body.baseSize;
+            body_cap_top = (float)body.glyphs[h].offsetY * k;
+            body_cap_h = body.recs[h].height * k;
+        }
+    }
+    return body;
+}
+
+Font ui_display_font(void)
+{
+    if (big.texture.id == 0) {
+        big = load_or_default(BIG_FILE, BIG_RASTER, &big_owned);
+        if (big_owned) {
+            /* Lift every glyph so a capital's middle sits halfway down the size. */
+            int h = GetGlyphIndex(big, 'H'), i;
+            float mid = (float)big.glyphs[h].offsetY + big.recs[h].height / 2.0f;
+            int lift = (int)roundf(mid - (float)big.baseSize / 2.0f);
+            for (i = 0; i < big.glyphCount; i++)
+                big.glyphs[i].offsetY -= lift;
+            GenTextureMipmaps(&big.texture);
+            SetTextureFilter(big.texture, TEXTURE_FILTER_TRILINEAR);
+        }
+    }
+    return big;
+}
+
+void ui_font_unload(void)
+{
+    if (body_owned)
+        UnloadFont(body);
+    if (big_owned)
+        UnloadFont(big);
+    body = big = (Font){0};
+    body_owned = big_owned = 0;
+}
+
+/* The small font: monogram by Vinicius Menezio (datagoblin.itch.io/monogram,
+ * CC0), ASCII 32-126. Each glyph is 12 rows of 5 pixels, bit 0 = leftmost;
+ * capitals sit on rows 3-9, descenders reach row 11. Monospaced: 6 pixels
+ * a character. Drawn at SMALL_PX canvas px per font pixel, finer than the
+ * UI grid so small labels stay light and readable. */
+#define SMALL_PX 2.0f
+#define SMALL_ADV 6
+static const unsigned char SMALL[95][12] = {
+    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, /* ' ' */
+    {0, 0, 0, 4, 4, 4, 4, 4, 0, 4, 0, 0}, /* '!' */
+    {0, 0, 0, 10, 10, 10, 0, 0, 0, 0, 0, 0}, /* '"' */
+    {0, 0, 0, 0, 10, 31, 10, 10, 31, 10, 0, 0}, /* '#' */
+    {0, 0, 0, 4, 30, 5, 14, 20, 15, 4, 0, 0}, /* '$' */
+    {0, 0, 0, 17, 17, 8, 4, 2, 17, 17, 0, 0}, /* '%' */
+    {0, 0, 0, 6, 9, 9, 30, 9, 9, 22, 0, 0}, /* '&' */
+    {0, 0, 0, 4, 4, 4, 0, 0, 0, 0, 0, 0}, /* "'" */
+    {0, 0, 0, 8, 4, 4, 4, 4, 4, 8, 0, 0}, /* '(' */
+    {0, 0, 0, 2, 4, 4, 4, 4, 4, 2, 0, 0}, /* ')' */
+    {0, 0, 0, 0, 4, 21, 14, 21, 4, 0, 0, 0}, /* '*' */
+    {0, 0, 0, 0, 4, 4, 31, 4, 4, 0, 0, 0}, /* '+' */
+    {0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 2, 0}, /* ',' */
+    {0, 0, 0, 0, 0, 0, 31, 0, 0, 0, 0, 0}, /* '-' */
+    {0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 0, 0}, /* '.' */
+    {0, 0, 0, 16, 16, 8, 4, 2, 1, 1, 0, 0}, /* '/' */
+    {0, 0, 0, 14, 17, 25, 21, 19, 17, 14, 0, 0}, /* '0' */
+    {0, 0, 0, 4, 6, 4, 4, 4, 4, 31, 0, 0}, /* '1' */
+    {0, 0, 0, 14, 17, 16, 8, 4, 2, 31, 0, 0}, /* '2' */
+    {0, 0, 0, 14, 17, 16, 12, 16, 17, 14, 0, 0}, /* '3' */
+    {0, 0, 0, 18, 18, 17, 31, 16, 16, 16, 0, 0}, /* '4' */
+    {0, 0, 0, 31, 1, 15, 16, 16, 17, 14, 0, 0}, /* '5' */
+    {0, 0, 0, 14, 1, 1, 15, 17, 17, 14, 0, 0}, /* '6' */
+    {0, 0, 0, 31, 16, 16, 8, 4, 4, 4, 0, 0}, /* '7' */
+    {0, 0, 0, 14, 17, 17, 14, 17, 17, 14, 0, 0}, /* '8' */
+    {0, 0, 0, 14, 17, 17, 30, 16, 17, 14, 0, 0}, /* '9' */
+    {0, 0, 0, 0, 4, 4, 0, 0, 4, 4, 0, 0}, /* ':' */
+    {0, 0, 0, 0, 4, 4, 0, 0, 4, 4, 2, 0}, /* ';' */
+    {0, 0, 0, 0, 24, 6, 1, 6, 24, 0, 0, 0}, /* '<' */
+    {0, 0, 0, 0, 0, 31, 0, 31, 0, 0, 0, 0}, /* '=' */
+    {0, 0, 0, 0, 3, 12, 16, 12, 3, 0, 0, 0}, /* '>' */
+    {0, 0, 0, 14, 17, 16, 8, 4, 0, 4, 0, 0}, /* '?' */
+    {0, 0, 0, 14, 25, 21, 21, 25, 1, 14, 0, 0}, /* '@' */
+    {0, 0, 0, 14, 17, 17, 17, 31, 17, 17, 0, 0}, /* 'A' */
+    {0, 0, 0, 15, 17, 17, 15, 17, 17, 15, 0, 0}, /* 'B' */
+    {0, 0, 0, 14, 17, 1, 1, 1, 17, 14, 0, 0}, /* 'C' */
+    {0, 0, 0, 15, 17, 17, 17, 17, 17, 15, 0, 0}, /* 'D' */
+    {0, 0, 0, 31, 1, 1, 15, 1, 1, 31, 0, 0}, /* 'E' */
+    {0, 0, 0, 31, 1, 1, 15, 1, 1, 1, 0, 0}, /* 'F' */
+    {0, 0, 0, 14, 17, 1, 29, 17, 17, 14, 0, 0}, /* 'G' */
+    {0, 0, 0, 17, 17, 17, 31, 17, 17, 17, 0, 0}, /* 'H' */
+    {0, 0, 0, 31, 4, 4, 4, 4, 4, 31, 0, 0}, /* 'I' */
+    {0, 0, 0, 16, 16, 16, 16, 17, 17, 14, 0, 0}, /* 'J' */
+    {0, 0, 0, 17, 9, 5, 3, 5, 9, 17, 0, 0}, /* 'K' */
+    {0, 0, 0, 1, 1, 1, 1, 1, 1, 31, 0, 0}, /* 'L' */
+    {0, 0, 0, 17, 27, 21, 17, 17, 17, 17, 0, 0}, /* 'M' */
+    {0, 0, 0, 17, 17, 19, 21, 25, 17, 17, 0, 0}, /* 'N' */
+    {0, 0, 0, 14, 17, 17, 17, 17, 17, 14, 0, 0}, /* 'O' */
+    {0, 0, 0, 15, 17, 17, 15, 1, 1, 1, 0, 0}, /* 'P' */
+    {0, 0, 0, 14, 17, 17, 17, 17, 17, 14, 24, 0}, /* 'Q' */
+    {0, 0, 0, 15, 17, 17, 15, 17, 17, 17, 0, 0}, /* 'R' */
+    {0, 0, 0, 14, 17, 1, 14, 16, 17, 14, 0, 0}, /* 'S' */
+    {0, 0, 0, 31, 4, 4, 4, 4, 4, 4, 0, 0}, /* 'T' */
+    {0, 0, 0, 17, 17, 17, 17, 17, 17, 14, 0, 0}, /* 'U' */
+    {0, 0, 0, 17, 17, 17, 17, 10, 10, 4, 0, 0}, /* 'V' */
+    {0, 0, 0, 17, 17, 17, 17, 21, 27, 17, 0, 0}, /* 'W' */
+    {0, 0, 0, 17, 17, 10, 4, 10, 17, 17, 0, 0}, /* 'X' */
+    {0, 0, 0, 17, 17, 10, 4, 4, 4, 4, 0, 0}, /* 'Y' */
+    {0, 0, 0, 31, 16, 8, 4, 2, 1, 31, 0, 0}, /* 'Z' */
+    {0, 0, 0, 12, 4, 4, 4, 4, 4, 12, 0, 0}, /* '[' */
+    {0, 0, 0, 1, 1, 2, 4, 8, 16, 16, 0, 0}, /* '\\' */
+    {0, 0, 0, 6, 4, 4, 4, 4, 4, 6, 0, 0}, /* ']' */
+    {0, 0, 0, 4, 10, 17, 0, 0, 0, 0, 0, 0}, /* '^' */
+    {0, 0, 0, 0, 0, 0, 0, 0, 0, 31, 0, 0}, /* '_' */
+    {0, 0, 0, 2, 4, 0, 0, 0, 0, 0, 0, 0}, /* '`' */
+    {0, 0, 0, 0, 0, 30, 17, 17, 17, 30, 0, 0}, /* 'a' */
+    {0, 0, 0, 1, 1, 15, 17, 17, 17, 15, 0, 0}, /* 'b' */
+    {0, 0, 0, 0, 0, 14, 17, 1, 17, 14, 0, 0}, /* 'c' */
+    {0, 0, 0, 16, 16, 30, 17, 17, 17, 30, 0, 0}, /* 'd' */
+    {0, 0, 0, 0, 0, 14, 17, 31, 1, 14, 0, 0}, /* 'e' */
+    {0, 0, 0, 12, 18, 2, 15, 2, 2, 2, 0, 0}, /* 'f' */
+    {0, 0, 0, 0, 0, 30, 17, 17, 17, 30, 16, 14}, /* 'g' */
+    {0, 0, 0, 1, 1, 15, 17, 17, 17, 17, 0, 0}, /* 'h' */
+    {0, 0, 0, 4, 0, 6, 4, 4, 4, 31, 0, 0}, /* 'i' */
+    {0, 0, 0, 16, 0, 24, 16, 16, 16, 16, 17, 14}, /* 'j' */
+    {0, 0, 0, 1, 1, 17, 9, 7, 9, 17, 0, 0}, /* 'k' */
+    {0, 0, 0, 3, 2, 2, 2, 2, 2, 28, 0, 0}, /* 'l' */
+    {0, 0, 0, 0, 0, 15, 21, 21, 21, 21, 0, 0}, /* 'm' */
+    {0, 0, 0, 0, 0, 15, 17, 17, 17, 17, 0, 0}, /* 'n' */
+    {0, 0, 0, 0, 0, 14, 17, 17, 17, 14, 0, 0}, /* 'o' */
+    {0, 0, 0, 0, 0, 15, 17, 17, 17, 15, 1, 1}, /* 'p' */
+    {0, 0, 0, 0, 0, 30, 17, 17, 17, 30, 16, 16}, /* 'q' */
+    {0, 0, 0, 0, 0, 13, 19, 1, 1, 1, 0, 0}, /* 'r' */
+    {0, 0, 0, 0, 0, 30, 1, 14, 16, 15, 0, 0}, /* 's' */
+    {0, 0, 0, 2, 2, 15, 2, 2, 2, 28, 0, 0}, /* 't' */
+    {0, 0, 0, 0, 0, 17, 17, 17, 17, 30, 0, 0}, /* 'u' */
+    {0, 0, 0, 0, 0, 17, 17, 17, 10, 4, 0, 0}, /* 'v' */
+    {0, 0, 0, 0, 0, 17, 17, 21, 21, 10, 0, 0}, /* 'w' */
+    {0, 0, 0, 0, 0, 17, 10, 4, 10, 17, 0, 0}, /* 'x' */
+    {0, 0, 0, 0, 0, 17, 17, 17, 17, 30, 16, 14}, /* 'y' */
+    {0, 0, 0, 0, 0, 31, 8, 4, 2, 31, 0, 0}, /* 'z' */
+    {0, 0, 0, 8, 4, 4, 2, 4, 4, 8, 0, 0}, /* '{' */
+    {0, 0, 0, 4, 4, 4, 4, 4, 4, 4, 0, 0}, /* '|' */
+    {0, 0, 0, 2, 4, 4, 8, 4, 4, 2, 0, 0}, /* '}' */
+    {0, 0, 0, 0, 0, 18, 13, 0, 0, 0, 0, 0}, /* '~' */
+};
+
+static float small_width(const char *s)
+{
+    size_t n = strlen(s);
+    return n ? ((float)n * SMALL_ADV - 1.0f) * SMALL_PX : 0.0f;
+}
+
+static void small_draw(const char *s, float x, float y, Color c)
+{
+    x = floorf(x);
+    y = floorf(y);
+    for (; *s; s++, x += SMALL_ADV * SMALL_PX) {
+        unsigned char ch = (unsigned char)*s;
+        int r, k;
+        if (ch < 32 || ch > 126)
+            continue;
+        for (r = 0; r < 12; r++)
+            for (k = 0; k < 5; k++)
+                if (SMALL[ch - 32][r] & (1u << k))
+                    DrawRectangleRec((Rectangle){ x + (float)k * SMALL_PX, y + (float)r * SMALL_PX, SMALL_PX, SMALL_PX }, c);
+    }
+}
+
+/* A hard shadow one font pixel deep, whatever the tier. */
+static float shadow_for(float size)
+{
+    return size < SMALL_BELOW ? SMALL_PX : (size < BIG_FROM ? UI_PX : 2.0f * UI_PX);
+}
+
+static int ours(Font f)
+{
+    return f.texture.id != 0 && (f.texture.id == ui_font().texture.id || f.texture.id == ui_display_font().texture.id);
+}
+
+Vector2 ui_measure_text(Font f, const char *s, float size, float spacing)
+{
+    if (!ours(f))
+        return MeasureTextEx(f, s, size, spacing);
+    if (size < SMALL_BELOW)
+        return (Vector2){ small_width(s), size };
+    if (size < BIG_FROM)
+        return (Vector2){ ui_snap(MeasureTextEx(ui_font(), s, BODY_DRAW, 0.0f).x), size };
+    return (Vector2){ MeasureTextEx(ui_display_font(), s, size, spacing).x, size };
+}
+
+void ui_draw_text(Font f, const char *s, Vector2 pos, float size, float spacing, Color c)
+{
+    if (!ours(f)) {
+        DrawTextEx(f, s, pos, size, spacing, c);
+        return;
+    }
+    if (size < SMALL_BELOW) {
+        /* Capitals (rows 3-9) centered in the box. */
+        small_draw(s, pos.x, pos.y + (size - 7.0f * SMALL_PX) / 2.0f - 3.0f * SMALL_PX, c);
+    } else if (size < BIG_FROM) {
+        float cap = ui_snap(pos.y + (size - body_cap_h) / 2.0f);
+        (void)ui_font();
+        DrawTextEx(body, s, (Vector2){ ui_snap(pos.x), cap - body_cap_top }, BODY_DRAW, 0.0f, c);
+    } else {
+        DrawTextEx(ui_display_font(), s, (Vector2){ ui_snap(pos.x), ui_snap(pos.y) }, size, spacing, c);
+    }
+}
+
 static Color fade(Color c, float a)
 {
     a = a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a);
@@ -18,9 +266,13 @@ static Color lighten(Color c, float t)
     return c;
 }
 
+/* Icon pixels are whole game pixels: px rounds to a multiple of UI_PX. */
+static float icon_px(float px) { return fmaxf(UI_PX, ui_snap(px)); }
+
 float ui_icon_width(const ui_icon *icon, float px)
 {
     size_t w = 0;
+    px = icon_px(px);
     int y;
     for (y = 0; y < icon->height; y++)
         if (strlen(icon->rows[y]) > w)
@@ -31,8 +283,9 @@ float ui_icon_width(const ui_icon *icon, float px)
 void ui_icon_draw(const ui_icon *icon, Vector2 pos, float px, float alpha)
 {
     int x, y;
-    pos.x = floorf(pos.x);
-    pos.y = floorf(pos.y);
+    px = icon_px(px);
+    pos.x = ui_snap(pos.x);
+    pos.y = ui_snap(pos.y);
     for (y = 0; y < icon->height; y++)
         for (x = 0; icon->rows[y][x]; x++) {
             const char *k = strchr(icon->keys, icon->rows[y][x]);
@@ -45,9 +298,10 @@ void ui_icon_draw(const ui_icon *icon, Vector2 pos, float px, float alpha)
 
 void ui_panel(Rectangle r, float alpha)
 {
+    r = ui_snap_rect(r);
     DrawRectangleRec((Rectangle){ r.x - 6, r.y + 6, r.width, r.height }, fade((Color){ 0, 0, 0, 90 }, alpha));
     DrawRectangleRec(r, fade(UI_PANEL, alpha));
-    DrawRectangleLinesEx(r, 2.0f, fade((Color){ 255, 255, 255, 30 }, alpha));
+    DrawRectangleLinesEx(r, UI_PX, fade((Color){ 255, 255, 255, 30 }, alpha));
 }
 
 int ui_clicked(Rectangle r)
@@ -58,12 +312,19 @@ int ui_clicked(Rectangle r)
 int ui_button(Rectangle r, const char *label, Font font, float size, const ui_icon *icon,
               Color top, Color bottom, float alpha)
 {
-    int hover = CheckCollisionPointRec(GetMousePosition(), r);
-    int down = hover && IsMouseButtonDown(MOUSE_BUTTON_LEFT);
-    float lift = down ? 0.0f : (hover ? 3.0f : 1.5f);   /* rises off its shadow */
+    int hover, down;
+    float lift;
+    r = ui_snap_rect(r);
+    hover = CheckCollisionPointRec(GetMousePosition(), r);
+    down = hover && IsMouseButtonDown(MOUSE_BUTTON_LEFT);
+    lift = down ? 0.0f : (hover ? 2.0f * UI_PX : UI_PX);   /* rises off its shadow, a pixel at a time */
     Rectangle b = { r.x + lift, r.y - lift, r.width, r.height };
     float spacing = size * 0.14f, gap = 12.0f, px = floorf(size / 10.0f);
-    Vector2 m = MeasureTextEx(font, label, size, spacing);
+    Vector2 m = ui_measure_text(font, label, size, spacing);
+    if (ours(font) && size >= SMALL_BELOW && m.x > r.width - 8.0f * UI_PX) {   /* too wide: the small tier */
+        size = 15.0f;
+        m = ui_measure_text(font, label, size, spacing);
+    }
     float iw = icon ? ui_icon_width(icon, px) : 0.0f;
     float total = m.x + (icon ? iw + gap : 0.0f);
     float x = floorf(b.x + (b.width - total) / 2.0f), y = floorf(b.y + (b.height - size) / 2.0f);
@@ -78,7 +339,7 @@ int ui_button(Rectangle r, const char *label, Font font, float size, const ui_ic
     DrawRectangleLinesEx(b, 3.0f, fade(UI_INK, alpha));
 
     if (icon) {
-        float ih = (float)icon->height * px;
+        float ih = (float)icon->height * icon_px(px);
         float iy = floorf(b.y + (b.height - ih) / 2.0f);
         /* The icon gets the same hard shadow as the label. */
         ui_icon_draw(&(ui_icon){ icon->rows, icon->height, icon->keys,
@@ -87,21 +348,21 @@ int ui_button(Rectangle r, const char *label, Font font, float size, const ui_ic
         ui_icon_draw(icon, (Vector2){ x, iy }, px, alpha);
         x += iw + gap;
     }
-    DrawTextEx(font, label, (Vector2){ x - 3, y + 3 }, size, spacing, fade(UI_INK, alpha));
-    DrawTextEx(font, label, (Vector2){ x, y }, size, spacing, fade(UI_CREAM, alpha));
+    ui_draw_text(font, label, (Vector2){ x - shadow_for(size), y + shadow_for(size) }, size, spacing, fade(UI_INK, alpha));
+    ui_draw_text(font, label, (Vector2){ x, y }, size, spacing, fade(UI_CREAM, alpha));
 
     return ui_clicked(r);
 }
 
 void ui_shadow_text(const char *s, float cx, float y, float size, Color c, float a)
 {
-    Font font = GetFontDefault();
+    Font font = ui_font();
     float spacing = size / 10.0f;
-    float shadow = fmaxf(2.0f, floorf(size / 13.0f));
-    Vector2 m = MeasureTextEx(font, s, size, spacing);
-    float x = floorf(cx - m.x / 2.0f);
-    DrawTextEx(font, s, (Vector2){ x - shadow, y + shadow }, size, spacing, fade(UI_INK, a));
-    DrawTextEx(font, s, (Vector2){ x, y }, size, spacing, fade(c, a));
+    float shadow = shadow_for(size);
+    Vector2 m = ui_measure_text(font, s, size, spacing);
+    float x = ui_snap(cx - m.x / 2.0f);
+    ui_draw_text(font, s, (Vector2){ x - shadow, y + shadow }, size, spacing, fade(UI_INK, a));
+    ui_draw_text(font, s, (Vector2){ x, y }, size, spacing, fade(c, a));
 }
 
 /* A chunky pixel tick, 7 x 6 icon pixels. */
@@ -116,26 +377,30 @@ static const char *const TICK_ROWS[] = {
 
 Rectangle ui_checkbox_rect(Rectangle box, const char *label, float size)
 {
-    Vector2 m = MeasureTextEx(GetFontDefault(), label, size, size / 10.0f);
-    return (Rectangle){ box.x, box.y, box.width + 10.0f + m.x, box.height };
+    Vector2 m = ui_measure_text(ui_font(), label, size, size / 10.0f);
+    box = ui_snap_rect(box);
+    return (Rectangle){ box.x, box.y, box.width + 4.0f * UI_PX + m.x, box.height };
 }
 
 void ui_checkbox_draw(Rectangle box, const char *label, float size, int on, float a)
 {
-    Font font = GetFontDefault();
-    float spacing = size / 10.0f;
+    Font font = ui_font();
     Rectangle hit = ui_checkbox_rect(box, label, size);
+    float spacing = size / 10.0f;
     int hover = CheckCollisionPointRec(GetMousePosition(), hit);
-    float tx = box.x + box.width + 10.0f, ty = floorf(box.y + (box.height - size) / 2.0f);
+    float tx, ty;
+    box = ui_snap_rect(box);
+    tx = box.x + box.width + 4.0f * UI_PX;
+    ty = box.y + (box.height - size) / 2.0f;
 
     DrawRectangleRec((Rectangle){ box.x - 3, box.y + 3, box.width, box.height }, fade(UI_INK, a));
     DrawRectangleRec(box, fade(on ? UI_GOLD : (hover ? (Color){ 70, 56, 110, 255 } : (Color){ 44, 34, 74, 255 }), a));
-    DrawRectangleLinesEx(box, 2.0f, fade(UI_INK, a));
+    DrawRectangleLinesEx(box, UI_PX, fade(UI_INK, a));
     if (on) {
-        float px = floorf(box.width / 9.0f);
+        float px = UI_PX;
         ui_icon tick = { TICK_ROWS, 6, "#", &UI_INK };
         ui_icon_draw(&tick, (Vector2){ box.x + (box.width - 7.0f * px) / 2.0f, box.y + (box.height - 6.0f * px) / 2.0f }, px, a);
     }
-    DrawTextEx(font, label, (Vector2){ tx - 2, ty + 2 }, size, spacing, fade(UI_INK, a));
-    DrawTextEx(font, label, (Vector2){ tx, ty }, size, spacing, fade(hover ? WHITE : UI_CREAM, a));
+    ui_draw_text(font, label, (Vector2){ tx - shadow_for(size), ty + shadow_for(size) }, size, spacing, fade(UI_INK, a));
+    ui_draw_text(font, label, (Vector2){ tx, ty }, size, spacing, fade(hover ? WHITE : UI_CREAM, a));
 }

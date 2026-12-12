@@ -9,10 +9,11 @@
 #define MARK_X_FILE "assets/sprites/mark_x.png"
 #define MARK_O_FILE "assets/sprites/mark_o.png"
 
-#define MARK_MARGIN 0.16f /* empty space around a mark, as a share of its cell */
-
-static Texture2D board_tex, x_tex, o_tex; /* id 0 = no file: draw the placeholder */
-static Texture2D board_px;                /* the placeholder board, built on first use */
+/* The board and marks, one texel per game pixel. Loaded from the PNGs if
+ * they're there, otherwise built in code (pieces_export writes those). */
+static Texture2D board_px, x_px, o_px;
+static Image build_board_image(void);
+static void build_mark_images(Image *x, Image *o);
 
 static Color fade(Color c, float a)
 {
@@ -21,35 +22,53 @@ static Color fade(Color c, float a)
     return c;
 }
 
-static Texture2D load_optional(const char *path)
+static Texture2D sprite_from(Image img)
 {
-    Texture2D t = {0};
-    if (FileExists(path)) {
-        t = LoadTexture(path);
-        GenTextureMipmaps(&t); /* art drawn at 2x stays smooth scaled down */
-        SetTextureFilter(t, TEXTURE_FILTER_TRILINEAR);
-    }
+    Texture2D t = LoadTextureFromImage(img);
+    SetTextureFilter(t, TEXTURE_FILTER_POINT);   /* hard pixels */
+    UnloadImage(img);
     return t;
 }
 
 void pieces_load(void)
 {
-    board_tex = load_optional(BOARD_FILE);
-    x_tex = load_optional(MARK_X_FILE);
-    o_tex = load_optional(MARK_O_FILE);
+    Image xi, oi;
+    build_mark_images(&xi, &oi);
+    if (FileExists(MARK_X_FILE)) {
+        UnloadImage(xi);
+        xi = LoadImage(MARK_X_FILE);
+    }
+    if (FileExists(MARK_O_FILE)) {
+        UnloadImage(oi);
+        oi = LoadImage(MARK_O_FILE);
+    }
+    board_px = sprite_from(FileExists(BOARD_FILE) ? LoadImage(BOARD_FILE) : build_board_image());
+    x_px = sprite_from(xi);
+    o_px = sprite_from(oi);
 }
 
 void pieces_unload(void)
 {
-    if (board_tex.id)
-        UnloadTexture(board_tex);
     if (board_px.id)
         UnloadTexture(board_px);
-    board_px.id = 0;
-    if (x_tex.id)
-        UnloadTexture(x_tex);
-    if (o_tex.id)
-        UnloadTexture(o_tex);
+    if (x_px.id)
+        UnloadTexture(x_px);
+    if (o_px.id)
+        UnloadTexture(o_px);
+    board_px.id = x_px.id = o_px.id = 0;
+}
+
+int pieces_export(const char *dir)
+{
+    Image b = build_board_image(), x, o;
+    int ok;
+    build_mark_images(&x, &o);
+    ok = ExportImage(b, TextFormat("%s/board.png", dir)) && ExportImage(x, TextFormat("%s/mark_x.png", dir)) &&
+         ExportImage(o, TextFormat("%s/mark_o.png", dir));
+    UnloadImage(b);
+    UnloadImage(x);
+    UnloadImage(o);
+    return ok;
 }
 
 Color pieces_side_color(char side)
@@ -62,11 +81,6 @@ Color pieces_side_dark(char side)
     return side == 'X' ? (Color){116, 14, 48, 255} : (Color){38, 24, 116, 255};
 }
 
-static void draw_texture_in(Texture2D t, Rectangle r, float alpha)
-{
-    DrawTexturePro(t, (Rectangle){0, 0, (float)t.width, (float)t.height}, r, (Vector2){0, 0}, 0.0f,
-                   fade(WHITE, alpha));
-}
 
 /* ---- Placeholder board: a pixel-art tatami ---------------------------------------
  * Nine square tatami (the Ryukyu kind, weave turned on alternate squares)
@@ -132,7 +146,7 @@ static Color straw_at(int x, int y)
     return shade(c, 8 - (x + y) * 18 / (2 * BOARD_PX)); /* moonlight from the top left */
 }
 
-static void make_board_px(void)
+static Image build_board_image(void)
 {
     const int N = BOARD_PX, F = FRAME_PX, C = BOARD_PX / 3;
     Image img = GenImageColor(N, N, BLANK);
@@ -187,134 +201,103 @@ static void make_board_px(void)
             }
             ImageDrawPixel(&img, x, y, c);
         }
-    board_px = LoadTextureFromImage(img);
-    SetTextureFilter(board_px, TEXTURE_FILTER_POINT);
-    UnloadImage(img);
+    return img;
 }
 
 void pieces_draw_board(Rectangle r, float alpha)
 {
-    if (board_tex.id) {
-        draw_texture_in(board_tex, r, alpha);
-        return;
-    }
-    if (board_px.id == 0)
-        make_board_px();
-    DrawRectangleRec((Rectangle){r.x - 6, r.y + 6, r.width, r.height}, fade(UI_INK, alpha * 0.85f));
-    DrawTexturePro(board_px, (Rectangle){0, 0, BOARD_PX, BOARD_PX}, r, (Vector2){0, 0}, 0.0f,
+    r = ui_snap_rect(r);
+    DrawRectangleRec((Rectangle){r.x - 2 * UI_PX, r.y + 2 * UI_PX, r.width, r.height}, fade(UI_INK, alpha * 0.85f));
+    DrawTexturePro(board_px, (Rectangle){0, 0, (float)board_px.width, (float)board_px.height}, r, (Vector2){0, 0}, 0.0f,
                    fade(WHITE, alpha));
 }
 
-/* ---- Placeholder marks ----------------------------------------------------------
- * Drawn like a small, calm version of the intro: the X is two blade cuts
- * (tapered strokes with a hot core), the O a ring the hammer stamped in
- * (lit rim, shaded inside, a dent and a few cracks round it). */
+/* ---- Placeholder marks: pixel art ----------------------------------------------
+ * Each mark is a small sprite built once and drawn with hard pixels (about
+ * 3 canvas pixels each, like the board): the X two curved blade strokes,
+ * tapered, dark-edged, with a hot core; the O a stamped ring, lit along
+ * its top, shaded inside along the bottom, with a glint. */
 
-static const Color X_DEEP = {60, 4, 18, 255};
-static const Color X_HOT = {255, 150, 130, 255};
-static const Color O_DEEP = {20, 12, 60, 255};
-static const Color O_LIGHT = {200, 192, 255, 255};
-static const Color O_SHADE = {60, 44, 170, 255};
+#define MARK_PX 26   /* sprite size */
 
-/* A triangle in the winding raylib draws (it culls the other one). */
-static void tri(Vector2 a, Vector2 b, Vector2 c, Color col)
+static const Color X_DEEP = {60, 4, 18, 255}, X_SHADE = {150, 20, 44, 255}, X_HOT = {255, 150, 130, 255};
+static const Color O_DEEP = {20, 12, 60, 255}, O_SHADE = {60, 44, 170, 255}, O_LIGHT = {200, 192, 255, 255};
+
+/* Pixel (x, y) against one blade stroke from a to b, bowed by bow:
+ * 0 outside, 1 outline, 2 shade, 3 body, 4 hot core. */
+static int blade_px(float x, float y, Vector2 a, Vector2 b, float bow, float thick)
 {
-    float cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-    if (cross > 0.0f)
-        DrawTriangle(a, c, b, col);
-    else
-        DrawTriangle(a, b, c, col);
+    float dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy, len = sqrtf(len2);
+    float u = ((x - a.x) * dx + (y - a.y) * dy) / len2;
+    float d, w;
+    if (u < -0.02f || u > 1.02f)
+        return 0;
+    u = u < 0.0f ? 0.0f : (u > 1.0f ? 1.0f : u);
+    d = ((x - a.x) * -dy + (y - a.y) * dx) / len - bow * sinf(PI * u); /* signed, across the stroke */
+    w = thick * powf(sinf(PI * u), 0.6f) + 0.45f;
+    if (fabsf(d) > w + 1.0f)
+        return 0;
+    if (fabsf(d) > w)
+        return 1;
+    if (fabsf(d) < w * 0.32f)
+        return 4;
+    return d > w * 0.35f ? 2 : 3;
 }
 
-/* One cut from a to b, bowed sideways by bow: widest (half-width thick)
- * in the middle, sharp at both ends. off moves the whole stroke. */
-static void blade(Vector2 a, Vector2 b, float bow, float thick, Vector2 off, Color col)
+static void build_mark_images(Image *x_out, Image *o_out)
 {
-    enum { N = 16 };
-    float dx = b.x - a.x, dy = b.y - a.y, len = sqrtf(dx * dx + dy * dy);
-    Vector2 ctrl = {(a.x + b.x) / 2.0f - dy / len * bow + off.x, (a.y + b.y) / 2.0f + dx / len * bow + off.y};
-    Vector2 l[N + 1], r[N + 1];
-    int i;
+    const int S = MARK_PX;
+    Image xi = GenImageColor(S, S, BLANK), oi = GenImageColor(S, S, BLANK);
+    Color body_x = pieces_side_color('X'), body_o = pieces_side_color('O');
+    float c = S / 2.0f, ro = S / 2.0f - 1.5f, ri = ro - 6.0f;
+    int x, y;
 
-    a.x += off.x; a.y += off.y;
-    b.x += off.x; b.y += off.y;
-    for (i = 0; i <= N; i++) {
-        float u = (float)i / N, v = 1.0f - u;
-        Vector2 p = {v * v * a.x + 2 * v * u * ctrl.x + u * u * b.x, v * v * a.y + 2 * v * u * ctrl.y + u * u * b.y};
-        Vector2 tg = {2 * v * (ctrl.x - a.x) + 2 * u * (b.x - ctrl.x), 2 * v * (ctrl.y - a.y) + 2 * u * (b.y - ctrl.y)};
-        float tl = fmaxf(0.0001f, sqrtf(tg.x * tg.x + tg.y * tg.y));
-        float w = thick * powf(sinf(PI * u), 0.7f) + 0.4f;
-        l[i] = (Vector2){p.x - tg.y / tl * w, p.y + tg.x / tl * w};
-        r[i] = (Vector2){p.x + tg.y / tl * w, p.y - tg.x / tl * w};
-    }
-    for (i = 0; i < N; i++) {
-        tri(l[i], r[i], r[i + 1], col);
-        tri(l[i], r[i + 1], l[i + 1], col);
-    }
-}
+    for (y = 0; y < S; y++)
+        for (x = 0; x < S; x++) {
+            float fx = x + 0.5f, fy = y + 0.5f;
+            /* X: the stroke drawn later wins where they cross, so it reads as a cut over a cut. */
+            int k1 = blade_px(fx, fy, (Vector2){2.5f, 2.5f}, (Vector2){S - 2.5f, S - 2.5f}, 1.2f, 3.4f);
+            int k2 = blade_px(fx, fy, (Vector2){S - 2.5f, 2.5f}, (Vector2){2.5f, S - 2.5f}, -1.2f, 3.4f);
+            int k = k2 ? (k1 > k2 && k2 == 1 ? k1 : k2) : k1;
+            Color cx = k == 1 ? X_DEEP : (k == 2 ? X_SHADE : (k == 3 ? body_x : X_HOT));
+            float r = sqrtf((fx - c) * (fx - c) + (fy - c) * (fy - c));
+            float ang = atan2f(fy - c, fx - c) * RAD2DEG; /* -180..180, y down: top is -90 */
+            if (k)
+                ImageDrawPixel(&xi, x, y, cx);
 
-static void draw_x(Rectangle box, float size, float alpha)
-{
-    Vector2 a1 = {box.x, box.y}, b1 = {box.x + size, box.y + size};
-    Vector2 a2 = {box.x + size, box.y}, b2 = {box.x, box.y + size};
-    float bow = size * 0.07f, thick = size * 0.11f, rim = fmaxf(1.5f, size * 0.025f);
-    float sh = fmaxf(2.0f, size * 0.05f);
-    Vector2 none = {0, 0}, down = {-sh, sh};
-    Color body = pieces_side_color('X');
-
-    /* Each pass for both cuts before the next, so the crossing merges. */
-    blade(a1, b1, bow, thick + rim, down, fade(UI_INK, alpha));
-    blade(a2, b2, -bow, thick + rim, down, fade(UI_INK, alpha));
-    blade(a1, b1, bow, thick + rim, none, fade(X_DEEP, alpha));
-    blade(a2, b2, -bow, thick + rim, none, fade(X_DEEP, alpha));
-    blade(a1, b1, bow, thick, none, fade(body, alpha));
-    blade(a2, b2, -bow, thick, none, fade(body, alpha));
-    blade(a1, b1, bow, thick * 0.35f, none, fade(X_HOT, alpha));
-    blade(a2, b2, -bow, thick * 0.35f, none, fade(X_HOT, alpha));
-}
-
-static void draw_o(Vector2 c, float size, float alpha)
-{
-    static const float CRACKS[4] = {32.0f, 148.0f, 218.0f, 318.0f};   /* degrees, fixed so it never jitters */
-    float ro = size / 2.0f, thick = size * 0.2f, ri = ro - thick;
-    float rim = fmaxf(1.5f, size * 0.025f), sh = fmaxf(2.0f, size * 0.05f);
-    Color body = pieces_side_color('O');
-    int i;
-
-    if (size >= 40.0f) {
-        /* The dent it was pressed into, and cracks off its edge. */
-        DrawRing(c, ro, ro + size * 0.07f, 0.0f, 360.0f, 48, fade(UI_INK, 0.35f * alpha));
-        for (i = 0; i < 4; i++) {
-            float an = CRACKS[i] * DEG2RAD, len = size * (0.09f + 0.03f * (float)(i % 2));
-            Vector2 p0 = {c.x + cosf(an) * (ro - 1.0f), c.y + sinf(an) * (ro - 1.0f)};
-            Vector2 pm = {c.x + cosf(an + 0.08f) * (ro + len * 0.5f), c.y + sinf(an + 0.08f) * (ro + len * 0.5f)};
-            Vector2 p1 = {c.x + cosf(an - 0.02f) * (ro + len), c.y + sinf(an - 0.02f) * (ro + len)};
-            DrawLineEx(p0, pm, fmaxf(1.5f, size * 0.03f), fade(O_DEEP, alpha));
-            DrawLineEx(pm, p1, fmaxf(1.0f, size * 0.018f), fade(O_DEEP, alpha));
+            /* O: outline, body, lit top rim, shaded inner bottom, a glint. */
+            if (r >= ri - 1.0f && r <= ro + 1.0f) {
+                Color co = (r < ri || r > ro) ? O_DEEP : body_o;
+                if (r >= ro - 1.6f && r <= ro && ang < -25.0f && ang > -165.0f)
+                    co = O_LIGHT;
+                if (r >= ri && r <= ri + 1.4f && ang > 20.0f && ang < 160.0f)
+                    co = O_SHADE;
+                if (r >= ri && r <= ro && ang > 30.0f && ang < 150.0f && r > ro - 1.2f)
+                    co = O_SHADE;
+                ImageDrawPixel(&oi, x, y, co);
+            }
         }
-    }
-    DrawRing((Vector2){c.x - sh, c.y + sh}, ri - rim, ro + rim, 0.0f, 360.0f, 64, fade(UI_INK, alpha));
-    DrawRing(c, ri - rim, ro + rim, 0.0f, 360.0f, 64, fade(O_DEEP, alpha));
-    DrawRing(c, ri, ro, 0.0f, 360.0f, 64, fade(body, alpha));
-    DrawRing(c, ro - thick * 0.34f, ro - thick * 0.1f, 200.0f, 340.0f, 40, fade(O_LIGHT, alpha));   /* light on the top rim */
-    DrawRing(c, ri + thick * 0.08f, ri + thick * 0.3f, 20.0f, 160.0f, 40, fade(O_SHADE, alpha));   /* shade inside the bottom */
+    /* The glint on the O's upper left. */
+    ImageDrawPixel(&oi, (int)(c - ro * 0.62f), (int)(c - ro * 0.62f), WHITE);
+    ImageDrawPixel(&oi, (int)(c - ro * 0.62f) + 1, (int)(c - ro * 0.62f), WHITE);
+    ImageDrawPixel(&oi, (int)(c - ro * 0.62f), (int)(c - ro * 0.62f) + 1, O_LIGHT);
+    *x_out = xi;
+    *o_out = oi;
 }
 
 void pieces_draw_mark(char mark, Rectangle cell, float scale, float alpha)
 {
-    float size = fminf(cell.width, cell.height) * (1.0f - 2.0f * MARK_MARGIN) * scale;
+    Texture2D tex = mark == 'X' ? x_px : o_px;
+    /* One texel per game pixel at scale 1, centered on the cell (on the grid). */
+    float w = (float)tex.width * UI_PX * scale, h = (float)tex.height * UI_PX * scale;
     Vector2 c = {cell.x + cell.width / 2.0f, cell.y + cell.height / 2.0f};
-    Rectangle box = {c.x - size / 2.0f, c.y - size / 2.0f, size, size};
-    Texture2D tex = mark == 'X' ? x_tex : o_tex;
+    Rectangle box = {ui_snap(c.x - w / 2.0f), ui_snap(c.y - h / 2.0f), w, h};
+    Rectangle src = {0, 0, (float)tex.width, (float)tex.height};
 
-    if (mark != 'X' && mark != 'O')
+    if ((mark != 'X' && mark != 'O') || tex.id == 0)
         return;
-    if (tex.id) {
-        draw_texture_in(tex, box, alpha);
-        return;
-    }
-    if (mark == 'X')
-        draw_x(box, size, alpha);
-    else
-        draw_o(c, size, alpha);
+    /* A shadow of the sprite itself, a game pixel down and left, then the sprite. */
+    DrawTexturePro(tex, src, (Rectangle){box.x - UI_PX, box.y + UI_PX, w, h}, (Vector2){0, 0}, 0.0f,
+                   fade((Color){20, 12, 30, 255}, alpha * 0.85f));
+    DrawTexturePro(tex, src, box, (Vector2){0, 0}, 0.0f, fade(WHITE, alpha));
 }

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "gfx/backdrop.h"
+#include "gfx/ui.h"
 #include "rlgl.h"
 
 /* ---- Layout (on the SCREEN_W x SCREEN_H canvas; main.c scales it) -------- */
@@ -99,15 +100,15 @@ static void say(title_scene *t, const char *message, int shake)
 
 static void draw_font_centered(Font font, const char *text, float cx, float y, float size, float spacing, Color color)
 {
-    Vector2 m = MeasureTextEx(font, text, size, spacing);
-    DrawTextEx(font, text, (Vector2){ floorf(cx - m.x / 2), floorf(y) }, size, spacing, color);
+    Vector2 m = ui_measure_text(font, text, size, spacing);
+    ui_draw_text(font, text, (Vector2){ floorf(cx - m.x / 2), floorf(y) }, size, spacing, color);
 }
 
 static void draw_text_centered(const char *text, float cx, float y, float size, float spacing, Color color)
 {
-    Font font = GetFontDefault();
-    Vector2 m = MeasureTextEx(font, text, size, spacing);
-    DrawTextEx(font, text, (Vector2){ floorf(cx - m.x / 2), floorf(y) }, size, spacing, color);
+    Font font = ui_font();
+    Vector2 m = ui_measure_text(font, text, size, spacing);
+    ui_draw_text(font, text, (Vector2){ floorf(cx - m.x / 2), floorf(y) }, size, spacing, color);
 }
 
 /* ---- Intro + idle animation ------------------------------------------------ */
@@ -336,48 +337,47 @@ void title_animate(title_scene *t, float dt)
 
 static void draw_name_field(const title_scene *t, float a)
 {
-    Font font = GetFontDefault();
+    Font font = ui_font();
     float shake = t->shake > 0.0f ? sinf(t->shake * 70.0f) * 9.0f * (t->shake / 0.35f) : 0.0f;
     Rectangle box = { FIELD.x + shake, FIELD.y, FIELD.width, FIELD.height };
     float size = 30.0f, spacing = 3.0f;
     Vector2 m;
     float tx, ty;
 
-    draw_text_centered("ENTER YOUR NAME", SCREEN_W / 2.0f, FIELD_Y - 30.0f, 20.0f, 3.0f, fade(CREAM, a));
+    draw_text_centered("ENTER YOUR NAME", SCREEN_W / 2.0f, FIELD_Y - 27.0f, 15.0f, 0.0f, fade(CREAM, a));
 
     DrawRectangleRec((Rectangle){ box.x - 5, box.y + 5, box.width, box.height }, fade(INK, a));
     DrawRectangleRec(box, fade((Color){ 20, 14, 34, 255 }, a));
     DrawRectangleLinesEx(box, 3.0f, fade(t->shake > 0.0f ? CORAL : LAVENDER, a));
 
     if (t->nick_len == 0) {
-        m = MeasureTextEx(font, "nickname", 20.0f, 2.0f);
-        DrawTextEx(font, "nickname", (Vector2){ box.x + 18, floorf(box.y + (box.height - m.y) / 2) },
-                   20.0f, 2.0f, fade((Color){ 150, 140, 190, 255 }, a * 0.6f));
+        m = ui_measure_text(font, "nickname", 15.0f, 0.0f);
+        ui_draw_text(font, "nickname", (Vector2){ box.x + 18, floorf(box.y + (box.height - m.y) / 2) },
+                   15.0f, 0.0f, fade((Color){ 150, 140, 190, 255 }, a * 0.6f));
         m.x = 0.0f;
-        m.y = 30.0f;
     } else {
         /* Long names drop to a smaller size so all 16 characters fit. */
-        m = MeasureTextEx(font, t->nick, size, spacing);
+        m = ui_measure_text(font, t->nick, size, spacing);
         if (m.x > box.width - 70.0f) {
-            size = 20.0f;
-            spacing = 2.0f;
-            m = MeasureTextEx(font, t->nick, size, spacing);
+            size = 15.0f;   /* the small pixel font */
+            spacing = 0.0f;
+            m = ui_measure_text(font, t->nick, size, spacing);
         }
-        DrawTextEx(font, t->nick, (Vector2){ box.x + 18, floorf(box.y + (box.height - m.y) / 2) },
+        ui_draw_text(font, t->nick, (Vector2){ box.x + 18, floorf(box.y + (box.height - m.y) / 2) },
                    size, spacing, fade(WHITE, a));
     }
 
     /* Blinking caret. */
     tx = box.x + 18 + m.x + (t->nick_len > 0 ? 3.0f : 0.0f);
-    ty = box.y + (box.height - 30.0f) / 2;
+    ty = ui_snap(box.y + (box.height - 27.0f) / 2);
     if (fmodf(t->time, 1.0f) < 0.55f)
-        DrawRectangleRec((Rectangle){ tx, ty, 3.0f, 30.0f }, fade(CORAL, a));
+        DrawRectangleRec((Rectangle){ ui_snap(tx), ty, UI_PX, 27.0f }, fade(CORAL, a));
 
     /* n/16 counter, right side of the box. */
     {
         const char *count = TextFormat("%d/%d", t->nick_len, TTT_MAX_NICK);
-        Vector2 cm = MeasureTextEx(font, count, 10.0f, 1.0f);
-        DrawTextEx(font, count, (Vector2){ box.x + box.width - cm.x - 12, box.y + box.height - cm.y - 8 },
+        Vector2 cm = ui_measure_text(font, count, 10.0f, 1.0f);
+        ui_draw_text(font, count, (Vector2){ box.x + box.width - cm.x - 12, box.y + box.height - cm.y - 8 },
                    10.0f, 1.0f, fade((Color){ 150, 140, 190, 255 }, a));
     }
 
@@ -417,10 +417,10 @@ static void draw_play_button(const title_scene *t, float a)
 
 static void draw_panel(float a)
 {
-    Rectangle panel = { FIELD_X - 26, PANEL_Y, FIELD_W + 52, BUTTON_Y + BUTTON_H + 30 - PANEL_Y };
-    DrawRectangleRec((Rectangle){ panel.x - 8, panel.y + 8, panel.width, panel.height }, fade((Color){ 0, 0, 0, 90 }, a));
+    Rectangle panel = ui_snap_rect((Rectangle){ FIELD_X - 26, PANEL_Y, FIELD_W + 52, BUTTON_Y + BUTTON_H + 30 - PANEL_Y });
+    DrawRectangleRec((Rectangle){ panel.x - 9, panel.y + 9, panel.width, panel.height }, fade((Color){ 0, 0, 0, 90 }, a));
     DrawRectangleRec(panel, fade((Color){ 14, 10, 26, 205 }, a));
-    DrawRectangleLinesEx(panel, 2.0f, fade((Color){ 255, 255, 255, 30 }, a));
+    DrawRectangleLinesEx(panel, UI_PX, fade((Color){ 255, 255, 255, 30 }, a));
 }
 
 /* ---- Public ---------------------------------------------------------------- */
@@ -437,9 +437,7 @@ void title_load(title_scene *t)
     build_rigs(t);
 
     /* Loaded big and scaled down, so it stays sharp when the window is enlarged. */
-    t->header_font = LoadFontEx("assets/fonts/gomarice_no_continue.ttf", 96, NULL, 0);
-    GenTextureMipmaps(&t->header_font.texture);
-    SetTextureFilter(t->header_font.texture, TEXTURE_FILTER_TRILINEAR);
+    t->header_font = ui_display_font();   /* owned by ui.c */
 }
 
 void title_unload(title_scene *t)
@@ -450,7 +448,6 @@ void title_unload(title_scene *t)
     UnloadTexture(t->tock);
     UnloadTexture(t->tock_smashed);
     UnloadTexture(t->foes);
-    UnloadFont(t->header_font);
 }
 
 int title_update(title_scene *t, float dt)

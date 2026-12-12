@@ -104,7 +104,7 @@ static const ui_icon SHIELD = { SHIELD_ROWS, 10, "#lc", SHIELD_COLORS };
 
 /* ---- Drawing ---------------------------------------------------------------- */
 
-#define ICON_PX 2.0f
+#define ICON_PX UI_PX
 
 /* One column centered on cx. base = bottom of the icons: they share it so
  * different heights line up; the number and label go under it. */
@@ -119,8 +119,8 @@ static void stat(const ui_icon *icon, int value, int known, const char *label, C
         snprintf(num, sizeof num, "%d", value);
     else
         snprintf(num, sizeof num, "-");
-    ui_shadow_text(num, cx, base + 6.0f, 20.0f, c, a);
-    ui_shadow_text(label, cx, base + 32.0f, 10.0f, (Color){ 200, 190, 230, 255 }, a);
+    ui_shadow_text(num, cx, base + 8.0f, 14.0f, c, a);
+    ui_shadow_text(label, cx, base + 30.0f, 14.0f, (Color){ 200, 190, 230, 255 }, a);
 }
 
 /* Embers drifting up off the flame: single pixels that rise, sway and fade. */
@@ -144,12 +144,12 @@ void stats_draw(const player_profile *p, Rectangle r, float time, float a)
     int i;
 
     /* ~9 frames a second, A B A C. */
-    stat(&FLAME[(const int[]){ 0, 1, 0, 2 }[(int)(time * 9.0f) % 4]], p->streak, p->known, "STREAK", UI_GOLD,
+    stat(&FLAME[(const int[]){ 0, 1, 0, 2 }[(int)(time * 9.0f) % 4]], p->streak, p->known, "STRK", UI_GOLD,
          r.x + col * 0.5f, base, a);
     embers(r.x + col * 0.5f, base, time, a);
     stat(&CROWN,  p->wins,   p->known, "WINS",   UI_LAVENDER, r.x + col * 1.5f, base, a);
-    stat(&SHIELD, p->draws,  p->known, "DRAWS",  UI_CREAM,    r.x + col * 2.5f, base, a);
-    stat(&SKULL,  p->losses, p->known, "LOSSES", UI_CORAL,    r.x + col * 3.5f, base, a);
+    stat(&SHIELD, p->draws,  p->known, "DRAW",  UI_CREAM,    r.x + col * 2.5f, base, a);
+    stat(&SKULL,  p->losses, p->known, "LOSS", UI_CORAL,    r.x + col * 3.5f, base, a);
     /* Thin dividers between the columns. */
     for (i = 1; i < 4; i++)
         DrawRectangle((int)(r.x + col * (float)i), (int)r.y + 14, 2, (int)r.height - 28, Fade(WHITE, 0.10f * a));

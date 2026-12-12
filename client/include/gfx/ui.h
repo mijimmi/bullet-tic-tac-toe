@@ -28,6 +28,29 @@ typedef struct {
 void  ui_icon_draw(const ui_icon *icon, Vector2 pos, float px, float alpha);
 float ui_icon_width(const ui_icon *icon, float px);
 
+/* ---- The pixel grid ----
+ * One game pixel is UI_PX canvas px. UI pixel art and text are drawn in
+ * whole game pixels on a grid starting at the canvas corner, so no two
+ * pixel sizes mix. */
+#define UI_PX 3.0f
+float     ui_snap(float v);              /* to the nearest grid line */
+Rectangle ui_snap_rect(Rectangle r);
+
+/* ---- Text ----
+ * ui_font() is the game's font handle (Born2bSporty), ui_display_font()
+ * the big headline one (No Continue); both load on first use and fall
+ * back to raylib's built-in font if missing. ui_font_unload() at exit.
+ * Draw and measure with ui_draw_text / ui_measure_text, drop-ins for
+ * DrawTextEx / MeasureTextEx: with either of our fonts the size picks a
+ * tier (under 20: monogram, 2 px a font pixel; under 40: Born2bSporty, one font pixel
+ * per game pixel; 40 up: No Continue), the text is centered in a box
+ * `size` tall at pos.y and its position snaps to the grid. */
+Font    ui_font(void);
+Font    ui_display_font(void);
+void    ui_font_unload(void);
+Vector2 ui_measure_text(Font f, const char *s, float size, float spacing);
+void    ui_draw_text(Font f, const char *s, Vector2 pos, float size, float spacing, Color c);
+
 /* The standard menu panel: dark glass with a drop shadow and a faint rim. */
 void ui_panel(Rectangle r, float alpha);
 
@@ -41,8 +64,7 @@ int ui_clicked(Rectangle r);
 int ui_button(Rectangle r, const char *label, Font font, float size, const ui_icon *icon,
               Color top, Color bottom, float alpha);
 
-/* Text in the default font centered on cx, with a hard ink shadow
- * down-left like the title's labels. */
+/* Text centered on cx, with a hard ink shadow one game pixel down-left. */
 void ui_shadow_text(const char *s, float cx, float y, float size, Color c, float alpha);
 
 /* A tick box with label to its right; box is the square. */

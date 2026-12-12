@@ -50,16 +50,16 @@ int queue_update(void)
 void queue_draw(const player_profile *p, float time)
 {
     const char *dots = "..." + (3 - (int)(time * 2.0f) % 4); /* "", ".", "..", "..." */
-    Font font = GetFontDefault();
+    Font font = ui_font();
     /* Measured with all three dots so the words don't shift as dots come and go. */
-    float w = MeasureTextEx(font, "FINDING A FOE...", 40.0f, 4.0f).x;
+    float w = ui_measure_text(font, "FINDING A FOE...", 40.0f, 4.0f).x;
     float a = clamp01(time / FADE_IN);
     float x = floorf((SCREEN_W - w) / 2.0f);
 
     backdrop_draw(time);
 
-    DrawTextEx(font, TextFormat("FINDING A FOE%s", dots), (Vector2){ x - 3.0f, TITLE_Y + 3.0f }, 40.0f, 4.0f, UI_INK);
-    DrawTextEx(font, TextFormat("FINDING A FOE%s", dots), (Vector2){ x, TITLE_Y }, 40.0f, 4.0f, UI_CREAM);
+    ui_draw_text(font, TextFormat("FINDING A FOE%s", dots), (Vector2){ x - 3.0f, TITLE_Y + 3.0f }, 40.0f, 4.0f, UI_INK);
+    ui_draw_text(font, TextFormat("FINDING A FOE%s", dots), (Vector2){ x, TITLE_Y }, 40.0f, 4.0f, UI_CREAM);
     ui_shadow_text(p->nick, SCREEN_W / 2.0f, NICK_Y, 30.0f, WHITE, 1.0f);
 
     ui_panel(STATS, a);

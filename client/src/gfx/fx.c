@@ -66,6 +66,12 @@ int fx_displace(Vector2 *pts, int n, int max, float off, float min_seg, float de
 
 void fx_layer_begin(fx_layer *l, Rectangle view, float pix, int transparent)
 {
+    /* Start on the canvas's pixel grid, so effect pixels line up with everything else. */
+    float gx = floorf(view.x / pix) * pix, gy = floorf(view.y / pix) * pix;
+    view.width += view.x - gx;
+    view.height += view.y - gy;
+    view.x = gx;
+    view.y = gy;
     int w = (int)ceilf(view.width / pix) + 2, h = (int)ceilf(view.height / pix) + 2;
 
     if (w != l->w || h != l->h || l->rt.id == 0) {

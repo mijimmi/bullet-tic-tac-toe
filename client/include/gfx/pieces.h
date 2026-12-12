@@ -1,18 +1,18 @@
 /*
  * pieces.h - the board and the X / O marks: the one place their art lives.
  *
- * PLACEHOLDERS. If these files exist they're used, otherwise the pieces
- * are drawn in code: an X of two blade cuts, an O stamped in like the
- * hammer's ring, echoing the intro.
+ * Pixel art, one texel per game pixel (UI_PX canvas px), drawn with hard
+ * pixels. If these files exist they're used, otherwise the same art is
+ * built in code:
  *
- *   assets/sprites/board.png    the empty 3x3 grid, square (360x360 at 1x,
- *                               720x720 at 2x); stretched over the board area
- *   assets/sprites/mark_x.png   one X, square, transparent background
- *   assets/sprites/mark_o.png   one O, likewise (100x100 at 1x, 200x200 at 2x);
- *                               drawn centered in its cell with a little margin
+ *   assets/sprites/board.png    the empty board with its frame, square;
+ *                               114 x 114 fills the 342 px board area
+ *   assets/sprites/mark_x.png   one X, transparent background (26 x 26)
+ *   assets/sprites/mark_o.png   one O, likewise; centered in its cell
  *
- * Drop the PNGs in and rebuild; no code changes needed. To change how the
- * placeholders look, only pieces.c needs editing.
+ * Edit the PNGs in any pixel editor and rerun; no code changes needed.
+ * `ttt_client --export-sprites DIR` writes the built-in art to DIR as a
+ * starting point (delete a PNG to go back to the built-in version).
  */
 #ifndef TTT_PIECES_H
 #define TTT_PIECES_H
@@ -22,6 +22,10 @@
 /* After InitWindow and ChangeDirectory (it loads from assets/). */
 void pieces_load(void);
 void pieces_unload(void);
+
+/* Writes the built-in art to dir/board.png, mark_x.png and mark_o.png.
+ * Needs no window. 1 if all three were written. */
+int pieces_export(const char *dir);
 
 /* The side colors, matching the backdrop: the samurai's red X, the knight's blue O. */
 Color pieces_side_color(char side);

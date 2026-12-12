@@ -23,10 +23,10 @@
 #define COIN_PX 4.0f     /* canvas px per coin pixel */
 #define COIN_R  12.0f    /* coin radius, in coin pixels */
 
-static const Rectangle YOU_CARD = { 24, 126, 272, 186 };
-static const Rectangle FOE_CARD = { 344, 126, 272, 186 };
+static const Rectangle YOU_CARD = { 24, 126, 273, 186 };   /* on the pixel grid */
+static const Rectangle FOE_CARD = { 342, 126, 273, 186 };
 static const Rectangle READY_BTN = { 216, 580, 208, 56 };
-static const Rectangle TIMER_BAR = { 216, 650, 208, 8 };
+static const Rectangle TIMER_BAR = { 216, 648, 207, 9 };   /* on the pixel grid */
 #define AUTO_Y     672.0f
 #define AUTO_SIZE  14.0f
 #define AUTO_LABEL "AUTO-READY"
@@ -106,9 +106,7 @@ int match_found_update(match_found *m, float dt, int *auto_ready)
     float before = m->time, land = land_time(m);
 
     m->time += dt;
-    /* A strike as the coin lands, another as your side breaks through. */
-    if (before < land && m->time >= land)
-        lightning_strike();
+    /* A strike as your side breaks through (the landing itself stays quiet). */
     if (before < land + SURGE_DELAY + STRUGGLE && m->time >= land + SURGE_DELAY + STRUGGLE)
         lightning_strike();
 
@@ -267,9 +265,9 @@ static void spin_glints(Vector2 c, float r_canvas, float t)
     glint(at, k < 0.5f ? 2 : 1, 3.0f, UI_CREAM, (Color){ 255, 220, 150, 255 }, 1.0f);
 }
 
-/* The landing, s seconds after: two pixel shockwaves, a burst of sparks
- * that arc out and fall, puffs of dust either side, and glints around
- * the coin. Everything is worked out from s, so nothing needs storing. */
+/* The landing, s seconds after: one ring in your color, a few sparks
+ * hopping out, a puff of dust either side and one glint on the coin's
+ * rim, the "ting". Everything is worked out from s, so nothing is stored. */
 static void land_burst(Vector2 c, char side, float s)
 {
     const side_colors *col = colors_of(side);
@@ -279,21 +277,17 @@ static void land_burst(Vector2 c, char side, float s)
     if (s < 0.0f)
         return;
 
-    /* Shockwaves: a cream one, then one in your color right behind it. */
-    if (s < 0.45f) {
-        float k = s / 0.45f;
-        pixel_ring(c, coin + 10.0f + 150.0f * ease_out_cubic(k), px, UI_CREAM, k, (int)(s * 30.0f));
-    }
-    if (s > 0.06f && s < 0.6f) {
-        float k = (s - 0.06f) / 0.54f;
-        pixel_ring(c, coin + 6.0f + 120.0f * ease_out_cubic(k), px, col->hot, k, 1000 + (int)(s * 30.0f));
+    /* One ring, rolling out a little way and dissolving. */
+    if (s < 0.4f) {
+        float k = s / 0.4f;
+        pixel_ring(c, coin + 6.0f + 60.0f * ease_out_cubic(k), px, col->hot, k, (int)(s * 30.0f));
     }
 
-    /* Sparks: hot to dark as they cool, two pixels wide while fresh. */
-    for (i = 0; i < 30; i++) {
+    /* A few sparks: short hops, cooling as they go. */
+    for (i = 0; i < 10; i++) {
         float ang = hash(i, 1) * 2.0f * PI;
-        float speed = 140.0f + 260.0f * hash(i, 2);
-        float life = 0.35f + 0.45f * hash(i, 3);
+        float speed = 90.0f + 120.0f * hash(i, 2);
+        float life = 0.25f + 0.2f * hash(i, 3);
         float k = s / life, x, y;
         Color kc;
         if (k >= 1.0f)
@@ -306,25 +300,22 @@ static void land_burst(Vector2 c, char side, float s)
             pixel(x + px, y, px, kc, 1.0f);
     }
 
-    /* Dust: puffs roll out from under the coin and shrink away. */
-    if (s < 0.5f) {
-        float k = s / 0.5f;
-        for (i = 0; i < 3; i++) {
-            float dir = i == 1 ? 0.0f : (i == 0 ? -1.0f : 1.0f);
-            float r = (3.0f - (float)(i == 1)) * (1.0f - k) + 0.6f;
-            Vector2 at = { c.x + dir * (coin * 0.7f + 70.0f * ease_out_cubic(k)), c.y + coin + 6.0f - 10.0f * k };
-            pixel_ellipse(at, r * 1.4f, r, px, (Color){ 220, 210, 240, 255 }, 0.85f * (1.0f - k));
+    /* Dust: a small puff either side, rolling out and fading. */
+    if (s < 0.35f) {
+        float k = s / 0.35f;
+        for (i = 0; i < 2; i++) {
+            float dir = i == 0 ? -1.0f : 1.0f, r = 2.0f * (1.0f - k) + 0.6f;
+            Vector2 at = { c.x + dir * (coin * 0.7f + 40.0f * ease_out_cubic(k)), c.y + coin + 6.0f - 6.0f * k };
+            pixel_ellipse(at, r * 1.4f, r, px, (Color){ 220, 210, 240, 255 }, 0.7f * (1.0f - k));
         }
     }
 
-    /* Glints around the coin, popping in and out one after another. */
-    for (i = 0; i < 4; i++) {
-        float start = 0.05f + 0.09f * (float)i, k = (s - start) / 0.28f;
-        float ang = (0.15f + 0.25f * (float)i) * 2.0f * PI + 0.4f;
-        Vector2 at = { c.x + cosf(ang) * (coin + 26.0f), c.y + sinf(ang) * (coin + 26.0f) };
-        if (k < 0.0f || k >= 1.0f)
-            continue;
-        glint(at, k < 0.3f || k > 0.7f ? 1 : 3, px, UI_CREAM, col->light, 1.0f);
+    /* One glint on the rim, the ting. */
+    {
+        float k = (s - 0.08f) / 0.3f;
+        Vector2 at = { c.x + coin * 0.62f, c.y - coin * 0.62f };
+        if (k >= 0.0f && k < 1.0f)
+            glint(at, k < 0.25f || k > 0.75f ? 1 : 3, px, UI_CREAM, col->light, 1.0f);
     }
 }
 
@@ -341,11 +332,12 @@ static void draw_card(Rectangle r, const char *tag, const char *nick, int rating
         const side_colors *col = colors_of(side);
         DrawRectangleLinesEx(r, 3.0f, fade(col->hot, a * ease_out_cubic(since_land / 0.3f)));
     }
-    ui_shadow_text(tag, r.x + r.width / 2.0f, r.y + 12.0f, 10.0f, (Color){ 200, 190, 230, 255 }, a);
-    ui_shadow_text(nick, r.x + r.width / 2.0f, r.y + 30.0f, 24.0f, WHITE, a);
+    /* Rows with clear gaps: tag (14 px capitals), name (27), rating (14), then the stats. */
+    ui_shadow_text(tag, r.x + r.width / 2.0f, r.y + 12.0f, 14.0f, (Color){ 200, 190, 230, 255 }, a);
+    ui_shadow_text(nick, r.x + r.width / 2.0f, r.y + 35.0f, 27.0f, WHITE, a);
     ui_shadow_text(rating_known ? TextFormat("RATING %d", rating) : "RATING -",
-                   r.x + r.width / 2.0f, r.y + 62.0f, 12.0f, UI_GOLD, a);
-    stats_draw(p, (Rectangle){ r.x, r.y + 94.0f, r.width, 84.0f }, time, a);
+                   r.x + r.width / 2.0f, r.y + 71.0f, 14.0f, UI_GOLD, a);
+    stats_draw(p, (Rectangle){ r.x, r.y + 92.0f, r.width, 84.0f }, time, a);
 
     if (side) {
         float pop = 1.0f + 0.5f * (1.0f - ease_out_cubic(since_land / 0.3f));
@@ -354,10 +346,10 @@ static void draw_card(Rectangle r, const char *tag, const char *nick, int rating
 
     /* Ready or not, under the card. */
     {
-        Rectangle pill = { r.x + r.width / 2.0f - 75.0f, r.y + r.height + 12.0f, 150.0f, 24.0f };
+        Rectangle pill = ui_snap_rect((Rectangle){ r.x + r.width / 2.0f - 75.0f, r.y + r.height + 12.0f, 150.0f, 24.0f });
         DrawRectangleRec((Rectangle){ pill.x - 3, pill.y + 3, pill.width, pill.height }, fade(UI_INK, a));
         DrawRectangleRec(pill, fade(ready ? (Color){ 58, 160, 96, 255 } : (Color){ 30, 24, 50, 230 }, a));
-        DrawRectangleLinesEx(pill, 2.0f, fade(UI_INK, a));
+        DrawRectangleLinesEx(pill, UI_PX, fade(UI_INK, a));
         ui_shadow_text(ready ? "READY" : TextFormat("DECIDING%s", dots(time)), pill.x + pill.width / 2.0f,
                        pill.y + 6.0f, 12.0f, ready ? WHITE : (Color){ 170, 160, 200, 255 }, a);
     }
@@ -418,7 +410,7 @@ void match_found_draw(const match_found *m, const player_profile *you, const pla
             lift = sinf((t - ROLL_START) / (land - ROLL_START) * PI) * 70.0f;   /* tossed up, falls back */
         } else if (is_landed) {
             face = m->side;
-            scale = 1.0f + 0.32f * (1.0f - ease_out_cubic(since_land / 0.3f));
+            scale = 1.0f + 0.1f * (1.0f - ease_out_cubic(since_land / 0.22f));   /* a small settle */
         }
         /* Its shadow on the ground, shrinking as it rises. */
         pixel_ellipse((Vector2){ COIN_X, COIN_Y + COIN_R * COIN_PX + 10.0f },
@@ -436,16 +428,16 @@ void match_found_draw(const match_found *m, const player_profile *you, const pla
                        UI_CREAM, clamp01((t - ROLL_START) / 0.2f));
     } else {
         float e = ease_out_cubic(since_land / 0.25f);
-        float size = 34.0f + 22.0f * (1.0f - e);
+        float size = 34.0f + 6.0f * (1.0f - e);
         ui_shadow_text(TextFormat("YOU ARE %c", m->side), SCREEN_W / 2.0f, 506.0f - (size - 34.0f) / 2.0f,
                        size, colors_of(m->side)->hot, e);
-        ui_shadow_text(m->side == 'X' ? "YOU MOVE FIRST" : "YOUR FOE MOVES FIRST", SCREEN_W / 2.0f, 546.0f,
-                       13.0f, UI_CREAM, clamp01((since_land - 0.15f) / 0.25f));
+        ui_shadow_text(m->side == 'X' ? "YOU MOVE FIRST" : "YOUR FOE MOVES FIRST", SCREEN_W / 2.0f, 551.0f,
+                       14.0f, UI_CREAM, clamp01((since_land - 0.15f) / 0.25f));
     }
 
     /* READY: locked while the coin is in the air. */
     {
-        Font font = GetFontDefault();
+        Font font = ui_font();
         if (!is_landed)
             ui_button(READY_BTN, "READY", font, 30.0f, NULL, (Color){ 92, 86, 112, 255 }, (Color){ 56, 50, 76, 255 }, a * 0.6f);
         else if (m->you_ready && m->foe_ready)
@@ -465,9 +457,8 @@ void match_found_draw(const match_found *m, const player_profile *you, const pla
             k = 1.0f;
         DrawRectangleRec((Rectangle){ TIMER_BAR.x - 3, TIMER_BAR.y + 3, TIMER_BAR.width, TIMER_BAR.height }, fade(UI_INK, a));
         DrawRectangleRec(TIMER_BAR, fade((Color){ 30, 24, 50, 230 }, a));
-        DrawRectangleRec((Rectangle){ TIMER_BAR.x, TIMER_BAR.y, floorf(TIMER_BAR.width * k), TIMER_BAR.height },
+        DrawRectangleRec((Rectangle){ TIMER_BAR.x, TIMER_BAR.y, ui_snap(TIMER_BAR.width * k), TIMER_BAR.height },
                          fade(left < 3.0f && !(m->you_ready && m->foe_ready) ? UI_CORAL : UI_GOLD, a));
-        DrawRectangleLinesEx(TIMER_BAR, 1.0f, fade(UI_INK, a));
     }
 
     ui_checkbox_draw(auto_box(), AUTO_LABEL, AUTO_SIZE, auto_ready, a);
