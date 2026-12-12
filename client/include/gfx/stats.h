@@ -13,4 +13,7 @@
  * r is laid out for a height of about 84. time drives the flame. */
 void stats_draw(const player_profile *p, Rectangle r, float time, float alpha);
 
+/* Writes the stat icons to dir/icons/ (see ui_icon_export). 1 on success. */
+int stats_export_icons(const char *dir);
+
 #endif

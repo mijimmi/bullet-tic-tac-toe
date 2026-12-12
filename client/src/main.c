@@ -42,6 +42,7 @@
 #include "gfx/lightning.h"
 #include "gfx/post.h"
 #include "gfx/ui.h"
+#include "gfx/stats.h"
 #include "net/local_server.h"
 #include "net/net_client.h"
 #include "net/profile.h"
@@ -154,7 +155,9 @@ int main(int argc, char **argv)
             if (strcmp(argv[i], "--local") == 0)
                 local = local_server_create((unsigned)time(NULL));
             if (strcmp(argv[i], "--export-sprites") == 0 && i + 1 < argc) {
-                int ok = pieces_export(argv[i + 1]);
+                int ok = pieces_export(argv[i + 1]) && ui_export_icons(argv[i + 1]) &&
+                         stats_export_icons(argv[i + 1]) && queue_export_icons(argv[i + 1]) &&
+                         game_export_icons(argv[i + 1]);
                 printf("%s sprites to %s\n", ok ? "wrote" : "couldn't write", argv[i + 1]);
                 return ok ? 0 : 1;
             }
@@ -476,6 +479,7 @@ int main(int argc, char **argv)
     title_unload(&title);
     pieces_unload();
     ui_font_unload();
+    ui_icons_unload();
     game_unload();
     net_client_destroy(net);
     local_server_destroy(local);

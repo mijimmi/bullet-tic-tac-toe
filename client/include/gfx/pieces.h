@@ -12,7 +12,8 @@
  *
  * Edit the PNGs in any pixel editor and rerun; no code changes needed.
  * `ttt_client --export-sprites DIR` writes the built-in art to DIR as a
- * starting point (delete a PNG to go back to the built-in version).
+ * starting point (delete a PNG to go back to the built-in version), along
+ * with the UI icons in DIR/icons/ (see ui_icon in gfx/ui.h).
  */
 #ifndef TTT_PIECES_H
 #define TTT_PIECES_H

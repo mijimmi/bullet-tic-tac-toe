@@ -18,15 +18,27 @@ static const Color UI_PANEL    = { 14, 10, 26, 205 };
  * '.' or ' ' is empty; any other character picks a color from palette
  * by its position in keys (e.g. keys "#o", palette {outline, fill}).
  * px = screen size of one icon pixel. */
+/* name (optional): if assets/sprites/icons/<name>.png exists it's drawn
+ * instead of the rows, one texel per icon pixel, so the art can be edited
+ * in any pixel editor; ui_icon_export writes the rows out as that PNG. */
 typedef struct {
     const char *const *rows;
     int         height;
     const char *keys;
     const Color *palette;
+    const char *name;
 } ui_icon;
 
 void  ui_icon_draw(const ui_icon *icon, Vector2 pos, float px, float alpha);
+/* The icon's shape in one flat color (for hard shadows). */
+void  ui_icon_draw_flat(const ui_icon *icon, Vector2 pos, float px, Color c, float alpha);
 float ui_icon_width(const ui_icon *icon, float px);
+float ui_icon_height(const ui_icon *icon, float px);
+/* Writes the icon (from its rows) to dir/icons/<name>.png. 1 on success. */
+int   ui_icon_export(const ui_icon *icon, const char *dir);
+/* Exports the icons ui.c owns (the checkbox tick). */
+int   ui_export_icons(const char *dir);
+void  ui_icons_unload(void);
 
 /* ---- The pixel grid ----
  * One game pixel is UI_PX canvas px. UI pixel art and text are drawn in

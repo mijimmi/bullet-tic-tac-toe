@@ -15,4 +15,7 @@ int  queue_update(void);
 /* time = seconds since the screen opened. */
 void queue_draw(const player_profile *p, float time);
 
+/* Writes the queue screen's icons to dir/icons/ (see ui_icon_export). */
+int queue_export_icons(const char *dir);
+
 #endif

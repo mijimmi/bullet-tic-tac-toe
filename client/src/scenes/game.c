@@ -658,12 +658,15 @@ float game_gray(const game_scene *g)
 }
 
 /* One HUD's text, over its art. */
+static const char *const TROPHY[7] = {"hhhhh", "#####", "#####", ".###.", "..#..", "..#..", ".###."};
+static const Color TROPHY_COLORS[2] = {{255, 200, 92, 255}, {255, 236, 168, 255}};
+static const ui_icon TROPHY_ICON = {TROPHY, 7, "#h", TROPHY_COLORS, "trophy"};
+
 /* The record line under a name, in the small pixel font: a gold trophy and
  * the rating, then wins / losses / draws as a count and a colored letter
  * (3W 1L 0D). Centered on cx, top at y. */
 static void hud_record(const player_profile *p, float cx, float y)
 {
-    static const char *const TROPHY[7] = {"#####", "#####", "#####", ".###.", "..#..", "..#..", ".###."};
     static const Color LETTER_COL[3] = {{92, 200, 124, 255}, {236, 104, 104, 255}, {150, 140, 255, 255}};
     static const char *const LETTER[3] = {"W", "L", "D"};
     const float S = 15.0f, P = UI_PX;   /* small tier: capitals 14 px */
@@ -671,7 +674,7 @@ static void hud_record(const player_profile *p, float cx, float y)
     const char *rating = p->known ? TextFormat("%d", p->rating) : "-";
     char counts[3][8];
     float w, x;
-    int i, a, b;
+    int i;
 
     snprintf(counts[0], sizeof counts[0], p->known ? "%d" : "-", p->wins);
     snprintf(counts[1], sizeof counts[1], p->known ? "%d" : "-", p->losses);
@@ -682,11 +685,7 @@ static void hud_record(const player_profile *p, float cx, float y)
     x = ui_snap(cx - w / 2.0f);
     y = ui_snap(y);
 
-    for (b = 0; b < 7; b++)   /* 2 px pixels, the small font's size */
-        for (a = 0; a < 5; a++)
-            if (TROPHY[b][a] == '#')
-                DrawRectangleRec((Rectangle){x + a * 2.0f, y + b * 2.0f, 2.0f, 2.0f},
-                                 b == 0 ? (Color){255, 236, 168, 255} : UI_GOLD);
+    ui_icon_draw(&TROPHY_ICON, (Vector2){x, y}, 2.0f, 1.0f);   /* 2 px pixels, the small font's size */
     x += 5 * 2.0f + P;
     ui_draw_text(f, rating, (Vector2){x, y}, S, 0, UI_GOLD);
     x += ui_measure_text(f, rating, S, 0).x;
@@ -905,14 +904,21 @@ static const char *const MINI_X[9] = {".##...##.", "#ll#.#ll#", "#fff#fff#", ".#
 static const char *const MINI_O[9] = {"..#####..", ".#lllll#.", "#ff###ff#", "#f#...#f#", "#f#...#f#",
                                       "#f#...#f#", "#ff###ff#", ".#fffff#.", "..#####.."};
 
+static const Color MINI_X_COLORS[3] = {{30, 22, 38, 255}, {255, 104, 112, 255}, {255, 180, 170, 255}};
+static const Color MINI_O_COLORS[3] = {{30, 22, 38, 255}, {132, 118, 255, 255}, {206, 198, 255, 255}};
+static const ui_icon MINI_X_ICON = {MINI_X, 9, "#fl", MINI_X_COLORS, "mark_x_small"};
+static const ui_icon MINI_O_ICON = {MINI_O, 9, "#fl", MINI_O_COLORS, "mark_o_small"};
+
+int game_export_icons(const char *dir)
+{
+    return ui_icon_export(&TROPHY_ICON, dir) && ui_icon_export(&MINI_X_ICON, dir) && ui_icon_export(&MINI_O_ICON, dir);
+}
+
 static void draw_mini_mark(char side, Vector2 at, float a)
 {
-    Color pal[3] = {UI_INK, pieces_side_color(side), WHITE};
-    ui_icon icon = {side == 'X' ? MINI_X : MINI_O, 9, "#fl", pal};
-    pal[2] = side == 'X' ? (Color){255, 180, 170, 255} : (Color){206, 198, 255, 255};
-    ui_icon_draw(&(ui_icon){icon.rows, 9, "#fl", (const Color[3]){UI_INK, UI_INK, UI_INK}},
-                 (Vector2){at.x - UI_PX, at.y + UI_PX}, UI_PX, a);
-    ui_icon_draw(&icon, at, UI_PX, a);
+    const ui_icon *icon = side == 'X' ? &MINI_X_ICON : &MINI_O_ICON;
+    ui_icon_draw_flat(icon, (Vector2){at.x - UI_PX, at.y + UI_PX}, UI_PX, UI_INK, a);
+    ui_icon_draw(icon, at, UI_PX, a);
 }
 
 static void draw_winner(const game_scene *g, const player_profile *you, const player_profile *foe,

@@ -74,6 +74,9 @@ game_action game_update(game_scene *g, float dt, int *cell);
 void game_prerender(const game_scene *g);
 void game_unload(void);
 
+/* Writes the game screen's icons (HUD trophy, headline X / O) to dir/icons/. */
+int game_export_icons(const char *dir);
+
 void game_draw(const game_scene *g, const player_profile *you, const player_profile *foe);
 
 /* How gray the whole screen should be now (for post_set_gray): a draw or

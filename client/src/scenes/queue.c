@@ -34,7 +34,9 @@ static const char *const EXIT_ROWS[] = {
     "#######.....",
 };
 static const Color EXIT_COLORS[] = { { 30, 22, 38, 255 }, { 122, 38, 92, 255 }, { 255, 200, 92, 255 }, { 255, 240, 226, 255 } };
-static const ui_icon EXIT = { EXIT_ROWS, 11, "#dka", EXIT_COLORS };
+static const ui_icon EXIT = { EXIT_ROWS, 11, "#dka", EXIT_COLORS, "exit" };
+
+int queue_export_icons(const char *dir) { return ui_icon_export(&EXIT, dir); }
 
 /* ---- Drawing ---------------------------------------------------------------- */
 

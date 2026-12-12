@@ -266,34 +266,144 @@ static Color lighten(Color c, float t)
     return c;
 }
 
-/* Icon pixels are whole game pixels: px rounds to a multiple of UI_PX. */
-static float icon_px(float px) { return fmaxf(UI_PX, ui_snap(px)); }
+/* Icon pixels are whole game pixels (px rounds to a multiple of UI_PX), or
+ * 2 px to sit with the small font. */
+static float icon_px(float px) { return px <= 2.0f ? 2.0f : fmaxf(UI_PX, ui_snap(px)); }
+
+#define ICON_DIR "assets/sprites/icons"
+#define MAX_ICONS 32
+
+/* PNGs found for named icons: the art, and its shape in white for flat draws. */
+static struct { const char *name; int tried; Texture2D tex, flat; } icon_png[MAX_ICONS];
+static int icon_png_n;
+
+static Image icon_rows_image(const ui_icon *icon)
+{
+    int w = 0, x, y;
+    Image img;
+    for (y = 0; y < icon->height; y++)
+        if ((int)strlen(icon->rows[y]) > w)
+            w = (int)strlen(icon->rows[y]);
+    img = GenImageColor(w, icon->height, BLANK);
+    for (y = 0; y < icon->height; y++)
+        for (x = 0; icon->rows[y][x]; x++) {
+            const char *k = strchr(icon->keys, icon->rows[y][x]);
+            if (icon->rows[y][x] != '.' && icon->rows[y][x] != ' ' && k)
+                ImageDrawPixel(&img, x, y, icon->palette[k - icon->keys]);
+        }
+    return img;
+}
+
+static Texture2D icon_texture(const ui_icon *icon, int flat)
+{
+    int i;
+    if (!icon->name)
+        return (Texture2D){0};
+    for (i = 0; i < icon_png_n; i++)
+        if (strcmp(icon_png[i].name, icon->name) == 0)
+            return flat ? icon_png[i].flat : icon_png[i].tex;
+    if (icon_png_n == MAX_ICONS)
+        return (Texture2D){0};
+    i = icon_png_n++;
+    icon_png[i].name = icon->name;
+    icon_png[i].tried = 1;
+    {
+        const char *path = TextFormat("%s/%s.png", ICON_DIR, icon->name);
+        if (FileExists(path)) {
+            Image img = LoadImage(path), sil;
+            int x, y;
+            ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+            sil = ImageCopy(img);
+            for (y = 0; y < sil.height; y++)
+                for (x = 0; x < sil.width; x++) {
+                    Color c = GetImageColor(sil, x, y);
+                    ImageDrawPixel(&sil, x, y, (Color){ 255, 255, 255, c.a });
+                }
+            icon_png[i].tex = LoadTextureFromImage(img);
+            icon_png[i].flat = LoadTextureFromImage(sil);
+            SetTextureFilter(icon_png[i].tex, TEXTURE_FILTER_POINT);
+            SetTextureFilter(icon_png[i].flat, TEXTURE_FILTER_POINT);
+            UnloadImage(img);
+            UnloadImage(sil);
+        }
+    }
+    return flat ? icon_png[i].flat : icon_png[i].tex;
+}
+
+void ui_icons_unload(void)
+{
+    int i;
+    for (i = 0; i < icon_png_n; i++) {
+        if (icon_png[i].tex.id)
+            UnloadTexture(icon_png[i].tex);
+        if (icon_png[i].flat.id)
+            UnloadTexture(icon_png[i].flat);
+    }
+    icon_png_n = 0;
+}
+
+int ui_icon_export(const ui_icon *icon, const char *dir)
+{
+    Image img;
+    int ok;
+    if (!icon->name)
+        return 0;
+    MakeDirectory(TextFormat("%s/icons", dir));
+    img = icon_rows_image(icon);
+    ok = ExportImage(img, TextFormat("%s/icons/%s.png", dir, icon->name));
+    UnloadImage(img);
+    return ok;
+}
 
 float ui_icon_width(const ui_icon *icon, float px)
 {
+    Texture2D t = icon_texture(icon, 0);
     size_t w = 0;
-    px = icon_px(px);
     int y;
+    px = icon_px(px);
+    if (t.id)
+        return (float)t.width * px;
     for (y = 0; y < icon->height; y++)
         if (strlen(icon->rows[y]) > w)
             w = strlen(icon->rows[y]);
     return (float)w * px;
 }
 
-void ui_icon_draw(const ui_icon *icon, Vector2 pos, float px, float alpha)
+float ui_icon_height(const ui_icon *icon, float px)
 {
+    Texture2D t = icon_texture(icon, 0);
+    px = icon_px(px);
+    return (float)(t.id ? t.height : icon->height) * px;
+}
+
+static void icon_draw(const ui_icon *icon, Vector2 pos, float px, const Color *flat, float alpha)
+{
+    Texture2D t = icon_texture(icon, flat != NULL);
     int x, y;
     px = icon_px(px);
-    pos.x = ui_snap(pos.x);
-    pos.y = ui_snap(pos.y);
+    pos.x = floorf(pos.x);
+    pos.y = floorf(pos.y);
+    if (t.id) {
+        DrawTexturePro(t, (Rectangle){ 0, 0, (float)t.width, (float)t.height },
+                       (Rectangle){ pos.x, pos.y, (float)t.width * px, (float)t.height * px }, (Vector2){ 0, 0 }, 0.0f,
+                       fade(flat ? *flat : WHITE, alpha));
+        return;
+    }
     for (y = 0; y < icon->height; y++)
         for (x = 0; icon->rows[y][x]; x++) {
             const char *k = strchr(icon->keys, icon->rows[y][x]);
             if (icon->rows[y][x] == '.' || icon->rows[y][x] == ' ' || !k)
                 continue;
             DrawRectangleRec((Rectangle){ pos.x + (float)x * px, pos.y + (float)y * px, px, px },
-                             fade(icon->palette[k - icon->keys], alpha));
+                             fade(flat ? *flat : icon->palette[k - icon->keys], alpha));
         }
+}
+
+void ui_icon_draw(const ui_icon *icon, Vector2 pos, float px, float alpha) { icon_draw(icon, pos, px, NULL, alpha); }
+
+void ui_icon_draw_flat(const ui_icon *icon, Vector2 pos, float px, Color c, float alpha)
+{
+    icon_draw(icon, pos, px, &c, alpha);
 }
 
 void ui_panel(Rectangle r, float alpha)
@@ -339,12 +449,10 @@ int ui_button(Rectangle r, const char *label, Font font, float size, const ui_ic
     DrawRectangleLinesEx(b, 3.0f, fade(UI_INK, alpha));
 
     if (icon) {
-        float ih = (float)icon->height * icon_px(px);
+        float ih = ui_icon_height(icon, px);
         float iy = floorf(b.y + (b.height - ih) / 2.0f);
         /* The icon gets the same hard shadow as the label. */
-        ui_icon_draw(&(ui_icon){ icon->rows, icon->height, icon->keys,
-                                 (const Color[8]){ UI_INK, UI_INK, UI_INK, UI_INK, UI_INK, UI_INK, UI_INK, UI_INK } },
-                     (Vector2){ x - 3, iy + 3 }, px, alpha);
+        ui_icon_draw_flat(icon, (Vector2){ x - 3, iy + 3 }, px, UI_INK, alpha);
         ui_icon_draw(icon, (Vector2){ x, iy }, px, alpha);
         x += iw + gap;
     }
@@ -366,7 +474,12 @@ void ui_shadow_text(const char *s, float cx, float y, float size, Color c, float
 }
 
 /* A chunky pixel tick, 7 x 6 icon pixels. */
-static const char *const TICK_ROWS[] = {
+static const char *const TICK_ROWS[6];
+static const ui_icon TICK = { TICK_ROWS, 6, "#", &UI_INK, "tick" };
+
+int ui_export_icons(const char *dir) { return ui_icon_export(&TICK, dir); }
+
+static const char *const TICK_ROWS[6] = {
     "......#",
     ".....##",
     "#...##.",
@@ -398,8 +511,7 @@ void ui_checkbox_draw(Rectangle box, const char *label, float size, int on, floa
     DrawRectangleLinesEx(box, UI_PX, fade(UI_INK, a));
     if (on) {
         float px = UI_PX;
-        ui_icon tick = { TICK_ROWS, 6, "#", &UI_INK };
-        ui_icon_draw(&tick, (Vector2){ box.x + (box.width - 7.0f * px) / 2.0f, box.y + (box.height - 6.0f * px) / 2.0f }, px, a);
+        ui_icon_draw(&TICK, (Vector2){ box.x + (box.width - 7.0f * px) / 2.0f, box.y + (box.height - 6.0f * px) / 2.0f }, px, a);
     }
     ui_draw_text(font, label, (Vector2){ tx - shadow_for(size), ty + shadow_for(size) }, size, spacing, fade(UI_INK, a));
     ui_draw_text(font, label, (Vector2){ tx, ty }, size, spacing, fade(hover ? WHITE : UI_CREAM, a));

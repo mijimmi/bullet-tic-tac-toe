@@ -53,9 +53,9 @@ static const char *const FLAME_C[] = {
 };
 static const Color FLAME_COLORS[] = { { 30, 22, 38, 255 }, { 236, 104, 104, 255 }, { 255, 200, 92, 255 }, { 255, 244, 214, 255 } };
 static const ui_icon FLAME[3] = {
-    { FLAME_A, 12, "#oyw", FLAME_COLORS },
-    { FLAME_B, 12, "#oyw", FLAME_COLORS },
-    { FLAME_C, 12, "#oyw", FLAME_COLORS },
+    { FLAME_A, 12, "#oyw", FLAME_COLORS, "flame_a" },
+    { FLAME_B, 12, "#oyw", FLAME_COLORS, "flame_b" },
+    { FLAME_C, 12, "#oyw", FLAME_COLORS, "flame_c" },
 };
 
 static const char *const CROWN_ROWS[] = {
@@ -70,7 +70,7 @@ static const char *const CROWN_ROWS[] = {
     "###########",
 };
 static const Color CROWN_COLORS[] = { { 30, 22, 38, 255 }, { 255, 200, 92, 255 }, { 236, 104, 104, 255 }, { 255, 244, 214, 255 } };
-static const ui_icon CROWN = { CROWN_ROWS, 9, "#yrw", CROWN_COLORS };
+static const ui_icon CROWN = { CROWN_ROWS, 9, "#yrw", CROWN_COLORS, "crown" };
 
 static const char *const SKULL_ROWS[] = {
     "..#######..",
@@ -84,7 +84,7 @@ static const char *const SKULL_ROWS[] = {
     "..#######..",
 };
 static const Color SKULL_COLORS[] = { { 30, 22, 38, 255 }, { 214, 206, 255, 255 } };
-static const ui_icon SKULL = { SKULL_ROWS, 9, "#w", SKULL_COLORS };
+static const ui_icon SKULL = { SKULL_ROWS, 9, "#w", SKULL_COLORS, "skull" };
 
 /* A shield split down the middle, knight's color and samurai's: even. */
 static const char *const SHIELD_ROWS[] = {
@@ -100,7 +100,13 @@ static const char *const SHIELD_ROWS[] = {
     "....##....",
 };
 static const Color SHIELD_COLORS[] = { { 30, 22, 38, 255 }, { 150, 140, 255, 255 }, { 236, 104, 104, 255 } };
-static const ui_icon SHIELD = { SHIELD_ROWS, 10, "#lc", SHIELD_COLORS };
+static const ui_icon SHIELD = { SHIELD_ROWS, 10, "#lc", SHIELD_COLORS, "shield" };
+
+int stats_export_icons(const char *dir)
+{
+    return ui_icon_export(&FLAME[0], dir) && ui_icon_export(&FLAME[1], dir) && ui_icon_export(&FLAME[2], dir) &&
+           ui_icon_export(&CROWN, dir) && ui_icon_export(&SKULL, dir) && ui_icon_export(&SHIELD, dir);
+}
 
 /* ---- Drawing ---------------------------------------------------------------- */
 
@@ -111,7 +117,7 @@ static const ui_icon SHIELD = { SHIELD_ROWS, 10, "#lc", SHIELD_COLORS };
 static void stat(const ui_icon *icon, int value, int known, const char *label, Color c,
                  float cx, float base, float a)
 {
-    float iw = ui_icon_width(icon, ICON_PX), ih = (float)icon->height * ICON_PX;
+    float iw = ui_icon_width(icon, ICON_PX), ih = ui_icon_height(icon, ICON_PX);
     char num[16];
 
     ui_icon_draw(icon, (Vector2){ cx - iw / 2.0f, base - ih }, ICON_PX, a);
