@@ -18,6 +18,7 @@ uniform sampler2D texture0;
 uniform float strength;   // 0 = off, 1 = full filter
 uniform float levels;     // steps per channel, e.g. 7
 uniform float cell;       // dither pixel size in screen pixels
+uniform float gray;       // 0 = color, 1 = drained to gray (a draw, a timeout)
 
 out vec4 finalColor;
 
@@ -48,5 +49,8 @@ void main()
     float d = bayer4(floor(gl_FragCoord.xy / cell));
     vec3 q = clamp(floor(c * (levels - 1.0) + 0.5 + d) / (levels - 1.0), 0.0, 1.0);
 
-    finalColor = vec4(mix(src, q, strength), 1.0);
+    vec3 f = mix(src, q, strength);
+    float lf = dot(f, LUMA);
+    f = mix(f, vec3(lf * 0.9) + vec3(0.0, 0.0, 0.02), gray);   // a cold, flat gray
+    finalColor = vec4(f, 1.0);
 }

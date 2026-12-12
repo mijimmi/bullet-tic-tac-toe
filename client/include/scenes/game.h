@@ -11,7 +11,9 @@
  *
  * Every mark lands with a small slash (X) or hammer stamp (O), and a
  * round won on a line ends with the winner breaking the board along it
- * (gfx/strikes.h). For TTT_ROUND_END_MS the final board shows, then a
+ * (gfx/strikes.h). A draw or a timeout turns the screen gray instead,
+ * and whoever ran out sees their clock bar shatter. For TTT_ROUND_END_MS
+ * the final board shows, then a
  * panel opens over it: who won the round (their name and side), this
  * match's wins / losses / draws, and REMATCH + LEAVE MATCH (only LEAVE
  * MATCH once the match is over).
@@ -73,5 +75,10 @@ void game_prerender(const game_scene *g);
 void game_unload(void);
 
 void game_draw(const game_scene *g, const player_profile *you, const player_profile *foe);
+
+/* How gray the whole screen should be now (for post_set_gray): a draw or
+ * a timeout drains the color while the final board shows, and it comes
+ * back as the result panel opens. */
+float game_gray(const game_scene *g);
 
 #endif

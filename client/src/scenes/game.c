@@ -25,6 +25,9 @@ static const Rectangle BOARD = {150, 140, 340, 340};
 
 static const Rectangle PANEL = {100, 145, 440, 330};
 
+/* Running out of time: the clock bar flashes, then shatters this long after. */
+#define SHATTER_AT 0.12f
+
 /* The first moment of a round: the board's up, nobody's clock runs yet. */
 #define GET_READY (TTT_GET_READY_MS / 1000.0f)
 #define LOW_TIME 2.0f /* the clock turns red under this many seconds */
@@ -487,8 +490,20 @@ static void hud_art(const game_scene *g, Rectangle r, int dir, char side, int wo
     /* The name plate, slanted like the slab. */
     px_slab(h, 23, HW - 26, h.y + 6, 9, 3, dark, edge, fx_alpha(light, 0.6f), 1);
 
-    /* The clock bar: ten segments that empty toward the outer edge. */
-    {
+    /* The clock bar: ten segments that empty toward the outer edge. Ran
+     * out? It flashes white, then it's gone (its pieces: draw_bar_shards). */
+    if (flagged && g->time - g->over_time >= SHATTER_AT) {
+        int bx = hx(h, 3, HW - 12), bw = HW - 12, by = h.y + 33;
+        /* Just jagged stubs left at each end of where it was. */
+        px_rect(bx, by, 2, 5, fx_alpha(WHITE, 0.25f));
+        px_rect(bx + 2, by + 1, 1, 2, fx_alpha(WHITE, 0.25f));
+        px_rect(bx + bw - 2, by, 2, 5, fx_alpha(WHITE, 0.25f));
+        px_rect(bx + bw - 3, by + 2, 1, 2, fx_alpha(WHITE, 0.25f));
+    } else if (flagged && g->time - g->over_time >= 0.0f && g->over) {
+        int bx = hx(h, 3, HW - 12), bw = HW - 12, by = h.y + 33;
+        px_rect(bx - 1, by + 1, bw, 5, UI_INK);
+        px_rect(bx, by, bw, 5, WHITE);
+    } else {
         int bx = hx(h, 3, HW - 12), bw = HW - 12, by = h.y + 33, bh = 5;
         int segs = 10, inner = bw - 2;
         Color fill = blink ? UI_CORAL : (active || low ? col : fx_alpha(col, 0.55f));
@@ -523,6 +538,67 @@ static void hud_art(const game_scene *g, Rectangle r, int dir, char side, int wo
             }
         }
     }
+}
+
+/* A repeatable 0..1 for piece k of something. */
+static float h01(int k, int salt)
+{
+    unsigned h = (unsigned)k * 2654435761u ^ (unsigned)salt * 2246822519u;
+    h ^= h >> 15;
+    h *= 2246822519u;
+    h ^= h >> 13;
+    return (float)(h & 0xffffu) / 65535.0f;
+}
+
+/* The clock bar of whoever ran out of time, in pieces: chunks of its frame
+ * and its empty slot flung up and out, falling, with a burst of sparks. */
+static void draw_bar_shards(const game_scene *g, Rectangle r, int dir, char side)
+{
+    hud_geo h = hud_at(r, dir);
+    float t = g->time - g->over_time - SHATTER_AT;
+    Rectangle bar = {cvx((float)hx(h, 3, HW - 12)), cvy((float)h.y + 33.0f), (HW - 12) * HUD_PIX, 5 * HUD_PIX};
+    float cx = bar.x + bar.width / 2.0f;
+    Color col = pieces_side_color(side);
+    int k;
+
+    if (!g->over || strcmp(g->reason, "TIMEOUT") != 0 || g->winner != other(side) || t < 0.0f || t > 1.6f)
+        return;
+    if (t < 0.1f) /* the crack of it */
+        DrawRectangleRec((Rectangle){bar.x - 6, bar.y - 6, bar.width + 12, bar.height + 12}, fade(WHITE, 1.0f - t / 0.1f));
+    for (k = 0; k < 36; k++) {
+        float u = ((float)k + h01(k, 1)) / 36.0f;
+        float x0 = bar.x + bar.width * u, y0 = bar.y + bar.height * h01(k, 2);
+        float away = (x0 - cx) / (bar.width / 2.0f);
+        float vx = away * 150.0f + (h01(k, 3) - 0.5f) * 240.0f, vy = -(150.0f + 280.0f * h01(k, 4));
+        float x = x0 + vx * t, y = y0 + vy * t + 0.5f * 1100.0f * t * t;
+        float len = HUD_PIX * (float)(1 + (int)(h01(k, 5) * 2.99f));
+        float ang = (h01(k, 6) - 0.5f) * 1100.0f * t;
+        float a = clamp01(1.0f - (t - 0.8f) / 0.6f);
+        int kind = k % 4;
+        Color c = kind == 0 ? col : (kind == 1 ? (Color){10, 6, 18, 255} : (kind == 2 ? fx_mix(col, WHITE, 0.5f) : UI_CORAL));
+        float th = kind == 1 ? len : HUD_PIX;
+        DrawRectanglePro((Rectangle){x - 2, y + 2, len, th}, (Vector2){len / 2, th / 2}, ang, fade(UI_INK, a * 0.8f));
+        DrawRectanglePro((Rectangle){x, y, len, th}, (Vector2){len / 2, th / 2}, ang, fade(c, a));
+    }
+    for (k = 0; k < 14 && t < 0.35f; k++) { /* sparks */
+        float an = h01(k, 7) * 2.0f * PI, sp = 200.0f + 320.0f * h01(k, 8), q = t / 0.35f;
+        Vector2 p0 = {bar.x + bar.width * h01(k, 9), bar.y + bar.height / 2.0f};
+        Vector2 head = {p0.x + cosf(an) * sp * t, p0.y + sinf(an) * sp * t};
+        Vector2 tail = {head.x - cosf(an) * 10.0f * (1.0f - q), head.y - sinf(an) * 10.0f * (1.0f - q)};
+        DrawLineEx(tail, head, 2.0f, fade(k % 2 ? WHITE : UI_CORAL, 1.0f - q));
+    }
+}
+
+float game_gray(const game_scene *g)
+{
+    float s, in, out;
+    int draw = g->winner == 0 && strcmp(g->reason, "FULL") == 0;
+    if (!g->over || !(draw || strcmp(g->reason, "TIMEOUT") == 0))
+        return 0.0f;
+    s = g->time - g->over_time;
+    in = ease_out_cubic((s - 0.25f) / 0.5f);                       /* after the bar has burst */
+    out = clamp01((s - TTT_ROUND_END_MS / 1000.0f) / 0.25f);      /* color back for the panel */
+    return in * (1.0f - out);
 }
 
 /* One HUD's text, over its art. */
@@ -811,6 +887,8 @@ void game_draw(const game_scene *g, const player_profile *you, const player_prof
     hud_pip_glow(g, FOE_HUD, -1, foe_side, g->losses);
     hud_text(g, YOU_HUD, 1, "YOU", you, g->you_side);
     hud_text(g, FOE_HUD, -1, "FOE", foe, foe_side);
+    draw_bar_shards(g, YOU_HUD, 1, g->you_side);
+    draw_bar_shards(g, FOE_HUD, -1, foe_side);
 
     /* The match score between the HUDs: your wins - theirs. */
     ui_shadow_text("SCORE", SCREEN_W / 2.0f, YOU_HUD.y + 34.0f, 10.0f, (Color){200, 190, 230, 255}, 1.0f);

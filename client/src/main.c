@@ -448,6 +448,7 @@ int main(int argc, char **argv)
             DrawRectangleRec(backdrop_view(), Fade(WHITE, whiteout));
 
         rlPopMatrix();
+        post_set_gray(current == SCENE_GAME ? game_gray(&game) : 0.0f);
         post_end(fit.scale);
 
         if (snap_i < snap_n && run_time >= snaps[snap_i]) {

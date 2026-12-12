@@ -12,7 +12,8 @@
 static RenderTexture2D frame;
 static Shader shader;
 static int    ok, enabled = 1;
-static int    loc_strength, loc_levels, loc_cell;
+static int    loc_strength, loc_levels, loc_cell, loc_gray;
+static float  gray;
 
 void post_init(void)
 {
@@ -23,7 +24,10 @@ void post_init(void)
     loc_strength = GetShaderLocation(shader, "strength");
     loc_levels = GetShaderLocation(shader, "levels");
     loc_cell = GetShaderLocation(shader, "cell");
+    loc_gray = GetShaderLocation(shader, "gray");
 }
+
+void post_set_gray(float amount) { gray = amount < 0.0f ? 0.0f : (amount > 1.0f ? 1.0f : amount); }
 
 void post_unload(void)
 {
@@ -63,6 +67,7 @@ void post_end(float pixel)
     SetShaderValue(shader, loc_strength, &strength, SHADER_UNIFORM_FLOAT);
     SetShaderValue(shader, loc_levels, &levels, SHADER_UNIFORM_FLOAT);
     SetShaderValue(shader, loc_cell, &cell, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(shader, loc_gray, &gray, SHADER_UNIFORM_FLOAT);
 
     /* Render textures are stored upside down: flip while drawing. */
     src = (Rectangle){ 0, 0, (float)frame.texture.width, -(float)frame.texture.height };

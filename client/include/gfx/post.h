@@ -21,6 +21,9 @@ void post_begin(void);
  * pixels one canvas pixel covers (the canvas scale), for the dither size. */
 void post_end(float pixel);
 
+/* Drains the color out of the frame: 0 = none, 1 = all gray. */
+void post_set_gray(float amount);
+
 void post_toggle(void);
 int  post_enabled(void);
 
