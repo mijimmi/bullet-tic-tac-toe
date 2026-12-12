@@ -25,10 +25,12 @@ This is the contract between server and client. `common/include/protocol.h` hold
 ### Connection states (tracked by the server)
 
 ```
-CONNECTED --LOGIN--> LOBBY --JOIN--> WAITING --paired--> IN_GAME
-                       ^               ^  |                 |
-                       |               |  +--LEAVE--> LOBBY |
-                       |               +----game over-------+   (auto re-queue)
+CONNECTED --LOGIN--> LOBBY --JOIN--> WAITING --paired--> MATCHED --both READY--> IN_GAME
+                       ^               ^  |                 |                       |
+                       |               |  +--LEAVE--> LOBBY |                       |
+                       |               +--foe not ready-----+                       |
+                       +------------------you not ready-----+                       |
+                                       +-----------------game over------------------+   (auto re-queue)
 ```
 
 The server rejects a command sent in the wrong state with `403 WRONG_STATE`.
@@ -40,6 +42,7 @@ The server rejects a command sent in the wrong state with `403 WRONG_STATE`.
 | `LOGIN <nick>` | CONNECTED | `200 WELCOME <nick> <rating> <w> <l> <d> <streak> <best_streak>` |
 | `JOIN` | LOBBY | `210 QUEUED` |
 | `LEAVE` | WAITING, or IN_GAME (applies after this game) | `211 LEFT_QUEUE` |
+| `READY` | MATCHED | none to you; your opponent gets `222 OPP_READY` |
 | `MOVE <cell>` | IN_GAME, your turn | `230 BOARD ...` sent to **both** players |
 | `STATS [nick]` | any, after LOGIN | `250 STATS <nick> <rating> <w> <l> <d> <streak> <best_streak>` |
 | `PING` | any | `201 PONG` |
@@ -62,9 +65,20 @@ Cells are numbered row by row:
 | Event | Meaning |
 |---|---|
 | `220 MATCH <X\|O> <opp_nick> <opp_rating> <clock_ms>` | You were paired. X moves first. |
-| `230 BOARD <cells> <turn> <x_ms> <o_ms>` | The board after a move (and once at game start). `cells` is 9 chars of `X`, `O` or `.`; `turn` is `X`, `O`, or `-` if the game is over; `x_ms`/`o_ms` are the time each player has left. |
+| `222 OPP_READY` | Your opponent sent `READY`. |
+| `230 BOARD <cells> <turn> <x_ms> <o_ms>` | The board after a move (and once at game start, when both players are ready). `cells` is 9 chars of `X`, `O` or `.`; `turn` is `X`, `O`, or `-` if the game is over; `x_ms`/`o_ms` are the time each player has left. |
 | `240 RESULT <WIN\|LOSS\|DRAW> <reason> <new_rating> <delta>` | Game over. `reason` is `LINE`, `FULL`, `TIMEOUT` or `FORFEIT`. |
 | `210 QUEUED` | Sent about 1.5 s after RESULT (`TTT_REQUEUE_DELAY_MS`): you are back in the queue. |
+
+### Match found: ready check
+
+After `220 MATCH` both players are `MATCHED`. The server waits up to `TTT_READY_MS` (10 s) for a `READY` from each:
+
+- Both ready: the game starts with `230 BOARD` to both, and X's clock starts then.
+- Time runs out: the match is called off, with no rating change. A player who sent `READY` gets `210 QUEUED` (back in the queue, at the front). A player who didn't gets `211 LEFT_QUEUE` (back in the lobby).
+- A player who disconnects while `MATCHED` counts as not ready; the other is re-queued at once.
+
+The server picks X and O at random when it pairs them. The client's coin-flip animation on the match-found screen only reveals the side in `220 MATCH`, and the client sends `READY` only after that, so a fast player can't skip past seeing it. The client also sends `STATS <opp_nick>` to show the opponent's record on that screen.
 
 ### Errors
 
@@ -97,6 +111,10 @@ S: 200 WELCOME alice 1200 0 0 0 0 0
 C: JOIN
 S: 210 QUEUED
 S: 220 MATCH X bob 1185 6000
+C: STATS bob
+S: 250 STATS bob 1185 7 9 2 0 3
+C: READY
+S: 222 OPP_READY
 S: 230 BOARD ......... X 6000 6000
 C: MOVE 4
 S: 230 BOARD ....X.... O 5310 6000
@@ -106,4 +124,6 @@ S: 405 NOT_YOUR_TURN
 S: 240 RESULT WIN LINE 1216 +16
 S: 210 QUEUED
 S: 220 MATCH O carol 1230 6000
+C: READY
+...
 ```

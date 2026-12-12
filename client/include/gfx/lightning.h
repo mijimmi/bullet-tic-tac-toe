@@ -40,4 +40,11 @@ float lightning_energy(void);
 /* The current seam path, top to bottom, in canvas coordinates. */
 const Vector2 *lightning_seam(int *count);
 
+/* Moves the seam and everything on it sideways by dx (the backdrop calls
+ * this when one side pushes the other). */
+void lightning_shift(float dx);
+
+/* Strikes right now instead of waiting for the next one. */
+void lightning_strike(void);
+
 #endif

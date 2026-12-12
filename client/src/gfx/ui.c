@@ -92,3 +92,50 @@ int ui_button(Rectangle r, const char *label, Font font, float size, const ui_ic
 
     return ui_clicked(r);
 }
+
+void ui_shadow_text(const char *s, float cx, float y, float size, Color c, float a)
+{
+    Font font = GetFontDefault();
+    float spacing = size / 10.0f;
+    float shadow = fmaxf(2.0f, floorf(size / 13.0f));
+    Vector2 m = MeasureTextEx(font, s, size, spacing);
+    float x = floorf(cx - m.x / 2.0f);
+    DrawTextEx(font, s, (Vector2){ x - shadow, y + shadow }, size, spacing, fade(UI_INK, a));
+    DrawTextEx(font, s, (Vector2){ x, y }, size, spacing, fade(c, a));
+}
+
+/* A chunky pixel tick, 7 x 6 icon pixels. */
+static const char *const TICK_ROWS[] = {
+    "......#",
+    ".....##",
+    "#...##.",
+    "##.##..",
+    ".###...",
+    "..#....",
+};
+
+Rectangle ui_checkbox_rect(Rectangle box, const char *label, float size)
+{
+    Vector2 m = MeasureTextEx(GetFontDefault(), label, size, size / 10.0f);
+    return (Rectangle){ box.x, box.y, box.width + 10.0f + m.x, box.height };
+}
+
+void ui_checkbox_draw(Rectangle box, const char *label, float size, int on, float a)
+{
+    Font font = GetFontDefault();
+    float spacing = size / 10.0f;
+    Rectangle hit = ui_checkbox_rect(box, label, size);
+    int hover = CheckCollisionPointRec(GetMousePosition(), hit);
+    float tx = box.x + box.width + 10.0f, ty = floorf(box.y + (box.height - size) / 2.0f);
+
+    DrawRectangleRec((Rectangle){ box.x - 3, box.y + 3, box.width, box.height }, fade(UI_INK, a));
+    DrawRectangleRec(box, fade(on ? UI_GOLD : (hover ? (Color){ 70, 56, 110, 255 } : (Color){ 44, 34, 74, 255 }), a));
+    DrawRectangleLinesEx(box, 2.0f, fade(UI_INK, a));
+    if (on) {
+        float px = floorf(box.width / 9.0f);
+        ui_icon tick = { TICK_ROWS, 6, "#", &UI_INK };
+        ui_icon_draw(&tick, (Vector2){ box.x + (box.width - 7.0f * px) / 2.0f, box.y + (box.height - 6.0f * px) / 2.0f }, px, a);
+    }
+    DrawTextEx(font, label, (Vector2){ tx - 2, ty + 2 }, size, spacing, fade(UI_INK, a));
+    DrawTextEx(font, label, (Vector2){ tx, ty }, size, spacing, fade(hover ? WHITE : UI_CREAM, a));
+}

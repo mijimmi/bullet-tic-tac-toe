@@ -202,6 +202,25 @@ const Vector2 *lightning_seam(int *count)
     return trunk;
 }
 
+void lightning_shift(float dx)
+{
+    int i, j;
+    for (i = 0; i < trunk_n; i++)
+        trunk[i].x += dx;
+    for (i = 0; i < fork_n; i++)
+        for (j = 0; j < forks[i].n; j++)
+            forks[i].p[j].x += dx;
+    for (i = 0; i < MAX_CRACKLES; i++)
+        for (j = 0; j < crackles[i].n; j++)
+            crackles[i].p[j].x += dx;
+    /* Sparks are already flying free: they stay where they are. */
+}
+
+void lightning_strike(void)
+{
+    strike();
+}
+
 void lightning_update(float dt)
 {
     Rectangle v = backdrop_view();

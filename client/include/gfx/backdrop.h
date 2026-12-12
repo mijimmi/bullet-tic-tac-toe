@@ -26,6 +26,19 @@ Rectangle backdrop_view(void);
 /* x of the straight seam line at canvas height y (the lightning wanders around it). */
 float backdrop_seam_x(float y);
 
+/* How far one side has pushed the other off the screen: 0 is the normal
+ * split, +1 the knight's side (O) fills the whole view, -1 the samurai's
+ * (X) does. In between the seam slides across; the lightning moves with
+ * it and the pushed side's emblem is carried off while the winner's moves
+ * to the middle. Stays set until changed. */
+void  backdrop_set_takeover(float amount);
+float backdrop_takeover(void);
+
+/* Show or hide the giant X and O emblems, and the clock face (both on by
+ * default), for screens busy enough without them. They stay set until changed. */
+void backdrop_set_emblems(int on);
+void backdrop_set_clock(int on);
+
 /* time: seconds since the scene started (drives every animation). */
 void backdrop_draw(float time);
 
