@@ -46,11 +46,12 @@ server/              ttt_server
 client/              ttt_client
   src/main.c         window, scene switching, input
   include/  src/     grouped the same way on both sides:
-    scenes/          one screen each (title, queue, game, result)
-    gfx/             drawing and effects shared by scenes
+    scenes/          one screen each: title (name + Play), intro (X slash, O smash)
+    gfx/             backdrop, lightning, fx (pixel-effect helpers)
     net/             net_client: discovery + non-blocking TCP (no raylib here)
 assets/              art, UI, fonts, sounds, music (see assets/README.md)
 tests/               unit tests (ctest)
+tools/               asset scripts (make_tock_smash.py bakes the smashed TOCK)
 docs/                protocol, architecture, team split
 ```
 
