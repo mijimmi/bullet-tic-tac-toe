@@ -98,7 +98,7 @@ int main(int argc, char **argv)
     net_client *net;
     title_scene title;
     player_profile profile;
-    int   sent_login = 0;      /* LOGIN goes out once; after leaving, Play only re-JOINs */
+    char  logged_in_as[TTT_MAX_NICK + 1] = "";   /* the nick we sent LOGIN with, if any */
     float scene_time = 0.0f;
     int   playing_out = 0;     /* Play was pressed: the slash + smash runs over the title */
     float whiteout = 0.0f;     /* white flash fading out after the intro or a transition */
@@ -186,15 +186,25 @@ int main(int argc, char **argv)
                 }
                 /* TODO(networking): these only go out once net_client
                  * connects (discovery + connect happen before this). */
-                if (!sent_login)
-                    profile_reset(&profile, title.nick);
-                if (net) {
-                    if (!sent_login)
-                        net_client_send(net, TextFormat("LOGIN %s", title.nick));
-                    net_client_send(net, "JOIN");
+                /* Back from the queue with a different name: the server takes
+                 * LOGIN only once per connection, so close it (the server
+                 * sees the disconnect) and start a fresh one for the new name.
+                 * Same name: just JOIN again. */
+                if (logged_in_as[0] && strcmp(logged_in_as, title.nick) != 0) {
+                    net_client_destroy(net);
+                    net = net_client_create();
+                    /* TODO(networking): reconnect here like at startup. */
+                    logged_in_as[0] = '\0';
                 }
-                sent_login = 1;
-                if (autoplay && !(net && net_client_is_connected(net))) {
+                if (!logged_in_as[0]) {
+                    profile_reset(&profile, title.nick);
+                    if (net)
+                        net_client_send(net, TextFormat("LOGIN %s", title.nick));
+                    strcpy(logged_in_as, title.nick);
+                }
+                if (net)
+                    net_client_send(net, "JOIN");
+                if (autoplay && !profile.known && !(net && net_client_is_connected(net))) {
                     /* No server to ask: pretend it said hello, to see the stats. */
                     net_message fake = { TTT_OK_WELCOME, "" };
                     snprintf(fake.text, sizeof fake.text, "WELCOME %s 1000 12 5 1 3 4", profile.nick);
