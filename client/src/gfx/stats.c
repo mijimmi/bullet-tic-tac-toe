@@ -114,49 +114,62 @@ int stats_export_icons(const char *dir)
 
 /* One column centered on cx. base = bottom of the icons: they share it so
  * different heights line up; the number and label go under it. */
+/* How big a block is drawn: icon pixel size, text size, and where the
+ * number and label sit under the icons' baseline. */
+typedef struct { float px, text, num_y, label_y, base; } stats_look;
+static const stats_look FULL = { ICON_PX, 14.0f, 8.0f, 30.0f, 32.0f };
+static const stats_look COMPACT = { 2.0f, 10.0f, 6.0f, 21.0f, 34.0f };
+
 static void stat(const ui_icon *icon, int value, int known, const char *label, Color c,
-                 float cx, float base, float a)
+                 float cx, float base, const stats_look *k, float a)
 {
-    float iw = ui_icon_width(icon, ICON_PX), ih = ui_icon_height(icon, ICON_PX);
+    float iw = ui_icon_width(icon, k->px), ih = ui_icon_height(icon, k->px);
     char num[16];
 
-    ui_icon_draw(icon, (Vector2){ cx - iw / 2.0f, base - ih }, ICON_PX, a);
+    ui_icon_draw(icon, (Vector2){ cx - iw / 2.0f, base - ih }, k->px, a);
     if (known)
         snprintf(num, sizeof num, "%d", value);
     else
         snprintf(num, sizeof num, "-");
-    ui_shadow_text(num, cx, base + 8.0f, 14.0f, c, a);
-    ui_shadow_text(label, cx, base + 30.0f, 14.0f, (Color){ 200, 190, 230, 255 }, a);
+    ui_shadow_text(num, cx, base + k->num_y, k->text, c, a);
+    ui_shadow_text(label, cx, base + k->label_y, k->text, (Color){ 200, 190, 230, 255 }, a);
 }
 
 /* Embers drifting up off the flame: single pixels that rise, sway and fade. */
-static void embers(float cx, float base, float time, float a)
+static void embers(float cx, float base, float time, float px, float a)
 {
     static const Color HOT[] = { { 255, 200, 92, 255 }, { 236, 104, 104, 255 }, { 255, 244, 214, 255 } };
     int i;
     for (i = 0; i < 4; i++) {
         float life = 0.9f + 0.25f * (float)i;
         float t = fmodf(time + (float)i * 0.37f, life) / life;          /* 0..1 over its rise */
-        float x = cx + (float)((i * 5) % 7 - 3) * ICON_PX + sinf(time * 5.0f + (float)i * 2.1f) * ICON_PX;
-        float y = base - 7.0f * ICON_PX - t * 5.0f * ICON_PX;   /* stays inside the panel */
-        DrawRectangleRec((Rectangle){ floorf(x / ICON_PX) * ICON_PX, floorf(y / ICON_PX) * ICON_PX, ICON_PX, ICON_PX },
+        float x = cx + (float)((i * 5) % 7 - 3) * px + sinf(time * 5.0f + (float)i * 2.1f) * px;
+        float y = base - 7.0f * px - t * 5.0f * px;   /* stays inside the panel */
+        DrawRectangleRec((Rectangle){ floorf(x / px) * px, floorf(y / px) * px, px, px },
                          Fade(HOT[i % 3], a * (1.0f - t)));
     }
 }
 
-void stats_draw(const player_profile *p, Rectangle r, float time, float a)
+static void draw_block(const player_profile *p, Rectangle r, float time, const stats_look *k, float a)
 {
-    float col = r.width / 4.0f, base = r.y + 32.0f;
+    float col = r.width / 4.0f, base = r.y + k->base;
     int i;
 
     /* ~9 frames a second, A B A C. */
     stat(&FLAME[(const int[]){ 0, 1, 0, 2 }[(int)(time * 9.0f) % 4]], p->streak, p->known, "STRK", UI_GOLD,
-         r.x + col * 0.5f, base, a);
-    embers(r.x + col * 0.5f, base, time, a);
-    stat(&CROWN,  p->wins,   p->known, "WINS",   UI_LAVENDER, r.x + col * 1.5f, base, a);
-    stat(&SHIELD, p->draws,  p->known, "DRAW",  UI_CREAM,    r.x + col * 2.5f, base, a);
-    stat(&SKULL,  p->losses, p->known, "LOSS", UI_CORAL,    r.x + col * 3.5f, base, a);
+         r.x + col * 0.5f, base, k, a);
+    embers(r.x + col * 0.5f, base, time, k->px, a);
+    stat(&CROWN,  p->wins,   p->known, "WINS", UI_LAVENDER, r.x + col * 1.5f, base, k, a);
+    stat(&SHIELD, p->draws,  p->known, "DRAW", UI_CREAM,    r.x + col * 2.5f, base, k, a);
+    stat(&SKULL,  p->losses, p->known, "LOSS", UI_CORAL,    r.x + col * 3.5f, base, k, a);
     /* Thin dividers between the columns. */
     for (i = 1; i < 4; i++)
         DrawRectangle((int)(r.x + col * (float)i), (int)r.y + 14, 2, (int)r.height - 28, Fade(WHITE, 0.10f * a));
+}
+
+void stats_draw(const player_profile *p, Rectangle r, float time, float a) { draw_block(p, r, time, &FULL, a); }
+
+void stats_draw_compact(const player_profile *p, Rectangle r, float time, float a)
+{
+    draw_block(p, r, time, &COMPACT, a);
 }

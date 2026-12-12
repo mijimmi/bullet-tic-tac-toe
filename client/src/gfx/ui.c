@@ -5,6 +5,7 @@
 
 /* ---- Text on the pixel grid ------------------------------------------------------
  * Three tiers, picked by the size asked for:
+ *   size < 12   TINY:  monogram at 1.5 canvas px per font pixel (capitals 10.5 px)
  *   size < 20   SMALL: monogram, 2 canvas px per font pixel (capitals 14 px)
  *   size < 40   BODY:  Born2bSporty at one font pixel per game pixel (capitals 9)
  *   size >= 40  BIG:   No Continue at the size asked (a smooth display face)
@@ -90,6 +91,8 @@ void ui_font_unload(void)
  * a character. Drawn at SMALL_PX canvas px per font pixel, finer than the
  * UI grid so small labels stay light and readable. */
 #define SMALL_PX 2.0f
+#define TINY_PX  1.5f   /* the same font a quarter smaller, for sizes under TINY_BELOW */
+#define TINY_BELOW 12.0f
 #define SMALL_ADV 6
 static const unsigned char SMALL[95][12] = {
     {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, /* ' ' */
@@ -189,17 +192,19 @@ static const unsigned char SMALL[95][12] = {
     {0, 0, 0, 0, 0, 18, 13, 0, 0, 0, 0, 0}, /* '~' */
 };
 
-static float small_width(const char *s)
+static float small_px(float size) { return size < TINY_BELOW ? TINY_PX : SMALL_PX; }
+
+static float small_width(const char *s, float px)
 {
     size_t n = strlen(s);
-    return n ? ((float)n * SMALL_ADV - 1.0f) * SMALL_PX : 0.0f;
+    return n ? ((float)n * SMALL_ADV - 1.0f) * px : 0.0f;
 }
 
-static void small_draw(const char *s, float x, float y, Color c)
+static void small_draw(const char *s, float x, float y, Color c, float px)
 {
     x = floorf(x);
     y = floorf(y);
-    for (; *s; s++, x += SMALL_ADV * SMALL_PX) {
+    for (; *s; s++, x += SMALL_ADV * px) {
         unsigned char ch = (unsigned char)*s;
         int r, k;
         if (ch < 32 || ch > 126)
@@ -207,14 +212,14 @@ static void small_draw(const char *s, float x, float y, Color c)
         for (r = 0; r < 12; r++)
             for (k = 0; k < 5; k++)
                 if (SMALL[ch - 32][r] & (1u << k))
-                    DrawRectangleRec((Rectangle){ x + (float)k * SMALL_PX, y + (float)r * SMALL_PX, SMALL_PX, SMALL_PX }, c);
+                    DrawRectangleRec((Rectangle){ x + (float)k * px, y + (float)r * px, px, px }, c);
     }
 }
 
 /* A hard shadow one font pixel deep, whatever the tier. */
 static float shadow_for(float size)
 {
-    return size < SMALL_BELOW ? SMALL_PX : (size < BIG_FROM ? UI_PX : 2.0f * UI_PX);
+    return size < SMALL_BELOW ? small_px(size) : (size < BIG_FROM ? UI_PX : 2.0f * UI_PX);
 }
 
 static int ours(Font f)
@@ -227,7 +232,7 @@ Vector2 ui_measure_text(Font f, const char *s, float size, float spacing)
     if (!ours(f))
         return MeasureTextEx(f, s, size, spacing);
     if (size < SMALL_BELOW)
-        return (Vector2){ small_width(s), size };
+        return (Vector2){ small_width(s, small_px(size)), size };
     if (size < BIG_FROM)
         return (Vector2){ ui_snap(MeasureTextEx(ui_font(), s, BODY_DRAW, 0.0f).x), size };
     return (Vector2){ MeasureTextEx(ui_display_font(), s, size, spacing).x, size };
@@ -241,7 +246,8 @@ void ui_draw_text(Font f, const char *s, Vector2 pos, float size, float spacing,
     }
     if (size < SMALL_BELOW) {
         /* Capitals (rows 3-9) centered in the box. */
-        small_draw(s, pos.x, pos.y + (size - 7.0f * SMALL_PX) / 2.0f - 3.0f * SMALL_PX, c);
+        float px = small_px(size);
+        small_draw(s, pos.x, pos.y + (size - 7.0f * px) / 2.0f - 3.0f * px, c, px);
     } else if (size < BIG_FROM) {
         float cap = ui_snap(pos.y + (size - body_cap_h) / 2.0f);
         (void)ui_font();

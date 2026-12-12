@@ -23,8 +23,8 @@
 #define COIN_PX 4.0f     /* canvas px per coin pixel */
 #define COIN_R  12.0f    /* coin radius, in coin pixels */
 
-static const Rectangle YOU_CARD = { 24, 126, 273, 186 };   /* on the pixel grid */
-static const Rectangle FOE_CARD = { 342, 126, 273, 186 };
+static const Rectangle YOU_CARD = { 15, 126, 273, 186 };   /* on the pixel grid, clear of the VS */
+static const Rectangle FOE_CARD = { 351, 126, 273, 186 };
 static const Rectangle READY_BTN = { 216, 580, 208, 56 };
 static const Rectangle TIMER_BAR = { 216, 648, 207, 9 };   /* on the pixel grid */
 #define AUTO_Y     672.0f
@@ -336,8 +336,8 @@ static void draw_card(Rectangle r, const char *tag, const char *nick, int rating
     ui_shadow_text(tag, r.x + r.width / 2.0f, r.y + 12.0f, 14.0f, (Color){ 200, 190, 230, 255 }, a);
     ui_shadow_text(nick, r.x + r.width / 2.0f, r.y + 35.0f, 27.0f, WHITE, a);
     ui_shadow_text(rating_known ? TextFormat("RATING %d", rating) : "RATING -",
-                   r.x + r.width / 2.0f, r.y + 71.0f, 14.0f, UI_GOLD, a);
-    stats_draw(p, (Rectangle){ r.x, r.y + 92.0f, r.width, 84.0f }, time, a);
+                   r.x + r.width / 2.0f, r.y + 72.0f, 10.0f, UI_GOLD, a);
+    stats_draw_compact(p, (Rectangle){ r.x, r.y + 94.0f, r.width, 84.0f }, time, a);
 
     if (side) {
         float pop = 1.0f + 0.5f * (1.0f - ease_out_cubic(since_land / 0.3f));

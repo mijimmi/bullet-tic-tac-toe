@@ -54,7 +54,7 @@ Rectangle ui_snap_rect(Rectangle r);
  * back to raylib's built-in font if missing. ui_font_unload() at exit.
  * Draw and measure with ui_draw_text / ui_measure_text, drop-ins for
  * DrawTextEx / MeasureTextEx: with either of our fonts the size picks a
- * tier (under 20: monogram, 2 px a font pixel; under 40: Born2bSporty, one font pixel
+ * tier (under 12: monogram, 1.5 px a font pixel; under 20: monogram, 2 px; under 40: Born2bSporty, one font pixel
  * per game pixel; 40 up: No Continue), the text is centered in a box
  * `size` tall at pos.y and its position snaps to the grid. */
 Font    ui_font(void);

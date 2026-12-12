@@ -1002,7 +1002,7 @@ static void draw_round_panel(const game_scene *g, const player_profile *you, con
     if (!g->set_over && !g->both_sides && (g->foe_rematch || g->chose == GAME_REMATCH))
         ui_shadow_text(g->foe_rematch ? "YOUR FOE WANTS A REMATCH"
                                       : TextFormat("WAITING FOR YOUR FOE%s", dots(g->time)),
-                       cx, p.y + 304.0f, 10.0f, UI_CREAM, a);
+                       cx, p.y + 302.0f, 14.0f, UI_CREAM, a);
 }
 
 void game_draw(const game_scene *g, const player_profile *you, const player_profile *foe)
@@ -1022,11 +1022,11 @@ void game_draw(const game_scene *g, const player_profile *you, const player_prof
     draw_bar_shards(g, FOE_HUD, -1, foe_side);
 
     /* The match score between the HUDs: your wins - theirs. */
-    ui_shadow_text("SCORE", SCREEN_W / 2.0f, YOU_HUD.y + 34.0f, 10.0f, (Color){200, 190, 230, 255}, 1.0f);
+    ui_shadow_text("SCORE", SCREEN_W / 2.0f, YOU_HUD.y + 32.0f, 14.0f, (Color){200, 190, 230, 255}, 1.0f);
     ui_shadow_text(TextFormat("%d - %d", g->wins, g->losses), SCREEN_W / 2.0f, YOU_HUD.y + 50.0f,
                    30.0f, UI_CREAM, 1.0f);
     if (g->draws)
-        ui_shadow_text(TextFormat(g->draws == 1 ? "%d DRAW" : "%d DRAWS", g->draws), SCREEN_W / 2.0f, YOU_HUD.y + 86.0f, 10.0f,
+        ui_shadow_text(TextFormat(g->draws == 1 ? "%d DRAW" : "%d DRAWS", g->draws), SCREEN_W / 2.0f, YOU_HUD.y + 84.0f, 14.0f,
                        (Color){200, 190, 230, 255}, 1.0f);
 
     /* The board shakes with the strikes; once broken, its pieces are drawn instead. */
@@ -1050,7 +1050,7 @@ void game_draw(const game_scene *g, const player_profile *you, const player_prof
         ui_shadow_text(who, SCREEN_W / 2.0f, TURN_Y, 22.0f, pieces_side_color(g->turn), 1.0f);
     }
     if (g->both_sides)
-        ui_shadow_text("LOCAL TEST MODE: YOU PLAY BOTH SIDES", SCREEN_W / 2.0f, HINT_Y, 10.0f,
+        ui_shadow_text("LOCAL TEST MODE: YOU PLAY BOTH SIDES", SCREEN_W / 2.0f, HINT_Y - 2.0f, 14.0f,
                        (Color){200, 190, 230, 255}, 0.8f);
 
     if (g->over)

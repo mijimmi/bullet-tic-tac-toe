@@ -376,9 +376,9 @@ static void draw_name_field(const title_scene *t, float a)
     /* n/16 counter, right side of the box. */
     {
         const char *count = TextFormat("%d/%d", t->nick_len, TTT_MAX_NICK);
-        Vector2 cm = ui_measure_text(font, count, 10.0f, 1.0f);
+        Vector2 cm = ui_measure_text(font, count, 14.0f, 1.0f);
         ui_draw_text(font, count, (Vector2){ box.x + box.width - cm.x - 12, box.y + box.height - cm.y - 8 },
-                   10.0f, 1.0f, fade((Color){ 150, 140, 190, 255 }, a));
+                   14.0f, 1.0f, fade((Color){ 150, 140, 190, 255 }, a));
     }
 
     if (t->message_time > 0.0f)
