@@ -1,6 +1,7 @@
 #include "gfx/ui.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* ---- Text on the pixel grid ------------------------------------------------------
@@ -521,4 +522,133 @@ void ui_checkbox_draw(Rectangle box, const char *label, float size, int on, floa
     }
     ui_draw_text(font, label, (Vector2){ tx - shadow_for(size), ty + shadow_for(size) }, size, spacing, fade(UI_INK, a));
     ui_draw_text(font, label, (Vector2){ tx, ty }, size, spacing, fade(hover ? WHITE : UI_CREAM, a));
+}
+
+/* ---- Cards ------------------------------------------------------------------ */
+
+/* A rectangle with its corners notched by one grid pixel. */
+static void notched(Rectangle r, Color c)
+{
+    DrawRectangleRec((Rectangle){ r.x + UI_PX, r.y, r.width - 2.0f * UI_PX, r.height }, c);
+    DrawRectangleRec((Rectangle){ r.x, r.y + UI_PX, r.width, r.height - 2.0f * UI_PX }, c);
+}
+
+/* '/' stripes across r, one grid row at a time so the edges stay pixel-hard.
+ * period / width in canvas px, offset shifts them along. */
+static void diag_band(Rectangle r, float x0, float width, Color c)
+{
+    int rows = (int)(r.height / UI_PX), j;
+    for (j = 0; j < rows; j++) {
+        float y = r.y + (float)j * UI_PX;
+        float a = x0 + (float)(rows - 1 - j) * UI_PX, b = a + width;
+        if (a < r.x)
+            a = r.x;
+        if (b > r.x + r.width)
+            b = r.x + r.width;
+        if (b > a)
+            DrawRectangleRec((Rectangle){ a, y, b - a, UI_PX }, c);
+    }
+}
+
+static void corner_brackets(Rectangle r, Color c, float a)
+{
+    const float L = 6.0f * UI_PX, T = UI_PX;
+    Rectangle o = { r.x - UI_PX, r.y - UI_PX, r.width + 2.0f * UI_PX, r.height + 2.0f * UI_PX };
+    float xs[2] = { o.x, o.x + o.width - T }, ys[2] = { o.y, o.y + o.height - T };
+    float hx[2] = { o.x, o.x + o.width - L }, vy[2] = { o.y, o.y + o.height - L };
+    int i, k;
+    for (k = 0; k < 2; k++) /* ink shadow, then the color */
+        for (i = 0; i < 4; i++) {
+            float d = k == 0 ? UI_PX : 0.0f;
+            Color col = k == 0 ? fade(UI_INK, a) : fade(c, a);
+            DrawRectangleRec((Rectangle){ hx[i & 1] - d, ys[i >> 1] + d, L, T }, col);
+            DrawRectangleRec((Rectangle){ xs[i & 1] - d, vy[i >> 1] + d, T, L }, col);
+        }
+}
+
+void ui_card(Rectangle r, Color accent, float band_h, float time, float a)
+{
+    Rectangle band;
+    const float period = 10.0f * UI_PX;
+    float off, k, ph;
+
+    r = ui_snap_rect(r);
+    band_h = ui_snap(band_h);
+    band = (Rectangle){ r.x, r.y, r.width, band_h };
+
+    DrawRectangleRec((Rectangle){ r.x - 2.0f * UI_PX, r.y + 2.0f * UI_PX, r.width, r.height }, fade(UI_INK, 0.8f * a));
+    DrawRectangleGradientV((int)r.x, (int)r.y, (int)r.width, (int)r.height, fade((Color){ 30, 22, 50, 236 }, a),
+                           fade((Color){ 12, 8, 22, 236 }, a));
+
+    /* The header band: the accent, darker toward its foot, with drifting stripes. */
+    DrawRectangleGradientV((int)band.x, (int)band.y, (int)band.width, (int)band.height,
+                           fade(ColorLerp(accent, UI_INK, 0.25f), a), fade(ColorLerp(accent, UI_INK, 0.6f), a));
+    off = ui_snap(fmodf(time * 9.0f, period));
+    for (k = -band_h - period; k < band.width; k += period)
+        diag_band(band, band.x + k + off, 3.0f * UI_PX, fade(WHITE, 0.07f * a));
+    /* Every few seconds a shine sweeps across. */
+    ph = fmodf(time, 3.4f) / 0.7f;
+    if (ph < 1.0f) {
+        float x = band.x - band_h + ph * (band.width + band_h * 2.0f);
+        diag_band(band, ui_snap(x), 4.0f * UI_PX, fade(WHITE, 0.22f * sinf(PI * ph) * a));
+        diag_band(band, ui_snap(x + 6.0f * UI_PX), UI_PX, fade(WHITE, 0.16f * sinf(PI * ph) * a));
+    }
+    DrawRectangleRec((Rectangle){ band.x, band.y, band.width, UI_PX }, fade(lighten(accent, 0.35f), 0.7f * a));
+    DrawRectangleRec((Rectangle){ band.x, band.y + band_h - UI_PX, band.width, UI_PX }, fade(UI_INK, a));
+    DrawRectangleRec((Rectangle){ band.x, band.y + band_h, band.width, UI_PX }, fade(accent, 0.35f * a));
+
+    DrawRectangleLinesEx(r, UI_PX, fade(UI_INK, a));
+    DrawRectangleLinesEx((Rectangle){ r.x + UI_PX, r.y + band_h + UI_PX, r.width - 2.0f * UI_PX, r.height - band_h - 2.0f * UI_PX },
+                         UI_PX, fade(WHITE, 0.05f * a));
+    corner_brackets(r, lighten(accent, 0.2f), a);
+}
+
+void ui_tab(Rectangle r, Color fill, const char *text, float size, Color text_color, float a)
+{
+    r = ui_snap_rect(r);
+    notched((Rectangle){ r.x - 2.0f * UI_PX, r.y + UI_PX, r.width + 2.0f * UI_PX, r.height + 2.0f * UI_PX }, fade(UI_INK, a));
+    notched((Rectangle){ r.x - UI_PX, r.y - UI_PX, r.width + 2.0f * UI_PX, r.height + 2.0f * UI_PX }, fade(UI_INK, a));
+    notched(r, fade(fill, a));
+    DrawRectangleRec((Rectangle){ r.x + UI_PX, r.y, r.width - 2.0f * UI_PX, UI_PX }, fade(lighten(fill, 0.4f), a));
+    DrawRectangleRec((Rectangle){ r.x + UI_PX, r.y + r.height - UI_PX, r.width - 2.0f * UI_PX, UI_PX },
+                     fade(ColorLerp(fill, UI_INK, 0.35f), a));
+    if (text)
+        ui_shadow_text(text, r.x + r.width / 2.0f, r.y + (r.height - size) / 2.0f, size, text_color, a);
+}
+
+void ui_ribbon(float cx, float y, float w, float h, Color fill, const char *text, float size, float a)
+{
+    Rectangle r = ui_snap_rect((Rectangle){ cx - w / 2.0f, y, w, h });
+    Color tail = ColorLerp(fill, UI_INK, 0.4f);
+    int rows = (int)(r.height / UI_PX), half = rows / 2, i, side;
+    const float L = 5.0f * UI_PX;
+
+    /* Forked tails behind the plate, a grid pixel lower. */
+    for (side = 0; side < 2; side++)
+        for (i = 0; i < rows; i++) {
+            float cut = (float)(half - abs(i - half)) * UI_PX * 0.67f;   /* the V notch */
+            float len = L - ui_snap(cut) + 2.0f * UI_PX;
+            float ty = r.y + UI_PX * 2.0f + (float)i * UI_PX;
+            float tx = side == 0 ? r.x - len + 2.0f * UI_PX : r.x + r.width - 2.0f * UI_PX;
+            DrawRectangleRec((Rectangle){ tx - UI_PX, ty + UI_PX, len, UI_PX }, fade(UI_INK, a));
+            DrawRectangleRec((Rectangle){ tx, ty, len, UI_PX }, fade(tail, a));
+        }
+    ui_tab(r, fill, NULL, size, UI_INK, a);
+    if (text) {
+        Vector2 m = ui_measure_text(ui_font(), text, size, size / 10.0f);
+        ui_draw_text(ui_font(), text, (Vector2){ ui_snap(cx - m.x / 2.0f), r.y + (r.height - size) / 2.0f }, size,
+                     size / 10.0f, fade(UI_INK, a));
+    }
+}
+
+void ui_well(Rectangle r, Color strip, float a)
+{
+    r = ui_snap_rect(r);
+    DrawRectangleRec(r, fade((Color){ 6, 4, 14, 190 }, a));
+    DrawRectangleRec((Rectangle){ r.x, r.y, r.width, UI_PX }, fade(UI_INK, a));            /* inner shadow */
+    DrawRectangleRec((Rectangle){ r.x, r.y, UI_PX, r.height }, fade(UI_INK, a));
+    DrawRectangleRec((Rectangle){ r.x, r.y + r.height - UI_PX, r.width, UI_PX }, fade(WHITE, 0.08f * a));
+    DrawRectangleRec((Rectangle){ r.x + r.width - UI_PX, r.y, UI_PX, r.height }, fade(WHITE, 0.08f * a));
+    if (strip.a)
+        DrawRectangleRec((Rectangle){ r.x + UI_PX, r.y + UI_PX, r.width - 2.0f * UI_PX, 2.0f * UI_PX }, fade(strip, a));
 }

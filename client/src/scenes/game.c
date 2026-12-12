@@ -201,6 +201,7 @@ void game_begin(game_scene *g, char you_side, int round, int both_sides)
         g->losses = losses;
         g->draws = draws;
     }
+    g->gained = -1;
     g->you_side = you_side;
     g->round = round < 1 ? 1 : round;
     g->both_sides = both_sides;
@@ -259,6 +260,7 @@ void game_on_message(game_scene *g, const net_message *msg)
         int w, l, d, over;
         if (sscanf(msg->text, "SET %d %d %d %d", &w, &l, &d, &over) != 4)
             return;
+        g->gained = w > g->wins ? 0 : l > g->losses ? 1 : d > g->draws ? 2 : -1;
         g->wins = w;
         g->losses = l;
         g->draws = d;
@@ -891,10 +893,68 @@ static const char *reason_text(const game_scene *g)
     return "";
 }
 
-static void draw_score_column(float cx, float y, int n, const char *label, Color c, float a)
+/* ---- The +1 on the score the round added to ----
+ * t = seconds since the panel opened. Before SCORE_HIT the tile shows the
+ * old count and shivers; at SCORE_HIT it ticks up with a bounce, a white
+ * flash, a burst of pixels and a ring, and a big +1 floats away. */
+#define SCORE_HIT 0.55f
+
+static void score_burst(Vector2 c, Color col, float t, float a)
 {
-    ui_shadow_text(TextFormat("%d", n), cx, y, 30.0f, c, a);
-    ui_shadow_text(label, cx, y + 40.0f, 14.0f, (Color){200, 190, 230, 255}, a);
+    int i;
+    if (t < 0.0f || t > 0.8f)
+        return;
+    fx_seed(77);
+    for (i = 0; i < 16; i++) {
+        float ang = fx_range(-PI, 0.15f) - 0.15f, sp = fx_range(150.0f, 300.0f);
+        float life = fx_range(0.45f, 0.8f), k = t / life, sz = (i % 3 == 0 ? 2.0f : 1.0f) * UI_PX;
+        Color c2 = i % 3 == 0 ? WHITE : (i % 3 == 1 ? col : ColorLerp(col, WHITE, 0.5f));
+        float x, y;
+        if (k >= 1.0f)
+            continue;
+        x = c.x + cosf(ang) * sp * t;
+        y = c.y + sinf(ang) * sp * t + 520.0f * t * t;
+        DrawRectangleRec((Rectangle){ui_snap(x), ui_snap(y), sz, sz}, fade(c2, a * (1.0f - k * k)));
+    }
+}
+
+static void draw_score_tile(Rectangle t, int n, const char *label, Color c, int gained, float s, float a)
+{
+    float k = s - SCORE_HIT, cx = t.x + t.width / 2.0f, lift = 0.0f;
+    Color num = c;
+
+    if (gained && k < 0.0f) {
+        n = n > 0 ? n - 1 : 0;
+        if (k > -0.22f)   /* a shiver before it ticks */
+            t.x += ((int)(s * 40.0f) % 2 ? UI_PX : -UI_PX);
+    }
+    if (gained && k >= 0.0f) {
+        float ring = clamp01(k / 0.35f), grow = ui_snap(18.0f * ease_out_cubic(ring));
+        lift = ui_snap(12.0f * expf(-k * 6.0f) * fabsf(cosf(k * 12.0f)));
+        num = ColorLerp(WHITE, c, clamp01(k / 0.35f));
+        if (ring < 1.0f)
+            DrawRectangleLinesEx((Rectangle){t.x - grow, t.y - grow, t.width + 2 * grow, t.height + 2 * grow}, UI_PX,
+                                 fade(c, a * (1.0f - ring)));
+    }
+    ui_well(t, c, a);
+    if (gained && k >= 0.0f) {   /* the tile stays lit */
+        Rectangle o = ui_snap_rect(t);
+        DrawRectangleLinesEx((Rectangle){o.x - UI_PX, o.y - UI_PX, o.width + 2 * UI_PX, o.height + 2 * UI_PX}, UI_PX,
+                             fade(c, a * (0.6f + 0.4f * clamp01(1.0f - k / 0.5f))));
+        DrawRectangleRec(o, fade(c, a * 0.10f * (0.6f + 0.4f * sinf(s * 4.0f))));
+    }
+    ui_shadow_text(TextFormat("%d", n), cx, t.y + 18.0f - lift, 30.0f, num, a);
+    ui_shadow_text(label, cx, t.y + 54.0f, 14.0f, (Color){200, 190, 230, 255}, a);
+
+    if (gained && k >= 0.0f) {
+        float rise = 18.0f * ease_out_cubic(clamp01(k / 0.9f));
+        float pop = 1.0f - ease_out_cubic(clamp01(k / 0.2f));
+        float fa = a * clamp01((1.15f - k) / 0.4f);
+        score_burst((Vector2){cx, t.y + 30.0f}, c, k, a);
+        if (fa > 0.0f)
+            ui_shadow_text("+1", t.x + t.width - 9.0f, t.y - 15.0f - rise - 10.0f * pop, 40.0f + 24.0f * pop,
+                           ColorLerp(WHITE, c, 0.35f), fa);
+    }
 }
 
 /* "<name> WINS" with their mark beside it, shrunk to fit the panel. */
@@ -956,23 +1016,29 @@ static void draw_round_panel(const game_scene *g, const player_profile *you, con
         return;
     /* Dim the board behind it. */
     DrawRectangleRec(backdrop_view(), fade((Color){8, 4, 18, 255}, 0.55f * a));
-    ui_panel(p, a);
-    if (g->winner)
-        DrawRectangleLinesEx(p, 3.0f, fade(pieces_side_color(g->winner), a));
+    {
+        Color accent = g->winner ? pieces_side_color(g->winner) : (Color){150, 140, 190, 255};
+        const char *verdict = !g->winner ? "DRAW" : g->winner == g->you_side ? "VICTORY" : "DEFEAT";
+        Color plate = !g->winner ? (Color){118, 92, 182, 255} : g->winner == g->you_side ? UI_GOLD : UI_CORAL;
+        ui_card(p, accent, 63.0f, g->time, a);
+        /* VICTORY / DEFEAT / DRAW, from your side, on a tab over the top edge. */
+        ui_tab((Rectangle){cx - 66.0f, p.y - 15.0f, 132.0f, 27.0f}, plate, verdict, 15.0f,
+               g->winner == g->you_side ? UI_INK : WHITE, a);
+    }
 
     /* The round: who took it, and how. */
     if (g->winner)
-        draw_winner(g, you, foe, cx, p.y + 24.0f, p.width - 48.0f, a);
+        draw_winner(g, you, foe, cx, p.y + 21.0f, p.width - 48.0f, a);
     else
-        ui_shadow_text("DRAW", cx, p.y + 24.0f, 30.0f, UI_CREAM, a);
-    ui_shadow_text(reason_text(g), cx, p.y + 70.0f, 14.0f, UI_CREAM, a);
+        ui_shadow_text("NOBODY WINS", cx, p.y + 21.0f, 30.0f, UI_CREAM, a);
+    ui_shadow_text(reason_text(g), cx, p.y + 72.0f, 14.0f, UI_CREAM, a);
 
     /* This match so far, from your side. */
-    ui_shadow_text(g->set_over ? "FINAL SCORE" : "THIS MATCH", cx, p.y + 104.0f, 14.0f,
+    ui_shadow_text(g->set_over ? "FINAL SCORE" : "THIS MATCH", cx, p.y + 96.0f, 14.0f,
                    (Color){200, 190, 230, 255}, a);
-    draw_score_column(cx - 110.0f, p.y + 131.0f, g->wins, "WINS", UI_GOLD, a);
-    draw_score_column(cx, p.y + 131.0f, g->losses, "LOSSES", UI_CORAL, a);
-    draw_score_column(cx + 110.0f, p.y + 131.0f, g->draws, "DRAWS", UI_CREAM, a);
+    draw_score_tile((Rectangle){cx - 183.0f, p.y + 117.0f, 111.0f, 75.0f}, g->wins, "WINS", UI_GOLD, g->gained == 0, s, a);
+    draw_score_tile((Rectangle){cx - 54.0f, p.y + 117.0f, 108.0f, 75.0f}, g->losses, "LOSSES", UI_CORAL, g->gained == 1, s, a);
+    draw_score_tile((Rectangle){cx + 72.0f, p.y + 117.0f, 111.0f, 75.0f}, g->draws, "DRAWS", UI_CREAM, g->gained == 2, s, a);
 
     if (!g->set_over) {
         Rectangle b = rematch_button();

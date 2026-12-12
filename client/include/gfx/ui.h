@@ -48,6 +48,18 @@ void  ui_icons_unload(void);
 float     ui_snap(float v);              /* to the nearest grid line */
 Rectangle ui_snap_rect(Rectangle r);
 
+/* ---- Cards ----
+ * ui_card: a framed card with a colored header band band_h tall (diagonal
+ * stripes drifting, a shine sweeping across now and then), a hard ink
+ * shadow and pixel corner brackets in the accent color.
+ * ui_tab: a small notched plate with a label, e.g. hanging off a card's edge.
+ * ui_ribbon: a plate with forked tails, text in ink (for ratings). */
+void ui_card(Rectangle r, Color accent, float band_h, float time, float alpha);
+void ui_tab(Rectangle r, Color fill, const char *text, float size, Color text_color, float alpha);
+void ui_ribbon(float cx, float y, float w, float h, Color fill, const char *text, float size, float alpha);
+/* A dark inset well (for stats and scores) with an optional colored top strip. */
+void ui_well(Rectangle r, Color strip, float alpha);
+
 /* ---- Text ----
  * ui_font() is the game's font handle (Born2bSporty), ui_display_font()
  * the big headline one (No Continue); both load on first use and fall

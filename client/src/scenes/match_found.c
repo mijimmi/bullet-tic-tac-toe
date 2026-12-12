@@ -326,33 +326,31 @@ static void draw_card(Rectangle r, const char *tag, const char *nick, int rating
                       const player_profile *p, char side, float since_land, int ready,
                       float time, float a)
 {
-    ui_panel(r, a);
-    if (side) {
-        /* The card takes its side's color once the coin lands. */
-        const side_colors *col = colors_of(side);
-        DrawRectangleLinesEx(r, 3.0f, fade(col->hot, a * ease_out_cubic(since_land / 0.3f)));
-    }
-    /* Rows with clear gaps: tag (14 px capitals), name (27), rating (14), then the stats. */
-    ui_shadow_text(tag, r.x + r.width / 2.0f, r.y + 12.0f, 14.0f, (Color){ 200, 190, 230, 255 }, a);
-    ui_shadow_text(nick, r.x + r.width / 2.0f, r.y + 35.0f, 27.0f, WHITE, a);
-    ui_shadow_text(rating_known ? TextFormat("RATING %d", rating) : "RATING -",
-                   r.x + r.width / 2.0f, r.y + 72.0f, 10.0f, UI_GOLD, a);
-    stats_draw_compact(p, (Rectangle){ r.x, r.y + 94.0f, r.width, 84.0f }, time, a);
+    /* Neutral plum until the coin lands, then the side's color. */
+    Color accent = { 118, 92, 182, 255 };
+    if (side)
+        accent = ColorLerp(accent, colors_of(side)->hot, ease_out_cubic(since_land / 0.3f));
+
+    ui_card(r, accent, 63.0f, time + r.x * 0.01f, a);
+    /* YOU / FOE on a tab hanging off the top edge. */
+    ui_tab((Rectangle){ r.x + 15.0f, r.y - 12.0f, 57.0f, 21.0f }, accent, tag, 12.0f, WHITE, a);
+    ui_shadow_text(nick, r.x + r.width / 2.0f, r.y + 18.0f, 27.0f, WHITE, a);
+    /* The rating on a gold ribbon across the band's foot. */
+    ui_ribbon(r.x + r.width / 2.0f, r.y + 51.0f, 126.0f, 21.0f, UI_GOLD,
+              rating_known ? TextFormat("RATING %d", rating) : "RATING -", 10.0f, a);
+    ui_well((Rectangle){ r.x + 9.0f, r.y + 84.0f, r.width - 18.0f, 93.0f }, (Color){ 0, 0, 0, 0 }, a);
+    stats_draw_compact(p, (Rectangle){ r.x + 9.0f, r.y + 94.0f, r.width - 18.0f, 84.0f }, time, a);
 
     if (side) {
         float pop = 1.0f + 0.5f * (1.0f - ease_out_cubic(since_land / 0.3f));
-        draw_coin(side, (Vector2){ r.x + r.width - 26.0f, r.y + 28.0f }, 8.0f * pop, 1.0f, 2.0f, a);
+        draw_coin(side, (Vector2){ r.x + r.width - 27.0f, r.y + 30.0f }, 8.0f * pop, 1.0f, 2.0f, a);
     }
 
-    /* Ready or not, under the card. */
-    {
-        Rectangle pill = ui_snap_rect((Rectangle){ r.x + r.width / 2.0f - 75.0f, r.y + r.height + 12.0f, 150.0f, 24.0f });
-        DrawRectangleRec((Rectangle){ pill.x - 3, pill.y + 3, pill.width, pill.height }, fade(UI_INK, a));
-        DrawRectangleRec(pill, fade(ready ? (Color){ 58, 160, 96, 255 } : (Color){ 30, 24, 50, 230 }, a));
-        DrawRectangleLinesEx(pill, UI_PX, fade(UI_INK, a));
-        ui_shadow_text(ready ? "READY" : TextFormat("DECIDING%s", dots(time)), pill.x + pill.width / 2.0f,
-                       pill.y + 6.0f, 12.0f, ready ? WHITE : (Color){ 170, 160, 200, 255 }, a);
-    }
+    /* Ready or not, on a tab under the card. */
+    ui_tab((Rectangle){ r.x + r.width / 2.0f - 75.0f, r.y + r.height + 12.0f, 150.0f, 24.0f },
+           ready ? (Color){ 58, 160, 96, 255 } : (Color){ 30, 24, 50, 255 },
+           ready ? "READY" : TextFormat("DECIDING%s", dots(time)), 12.0f,
+           ready ? WHITE : (Color){ 170, 160, 200, 255 }, a);
 }
 
 void match_found_draw(const match_found *m, const player_profile *you, const player_profile *foe, int auto_ready)

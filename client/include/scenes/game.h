@@ -53,6 +53,7 @@ typedef struct {
 
     /* 231 SET, from your side: kept across the rounds of a match. */
     int   wins, losses, draws, set_over;
+    int   gained;          /* the count the last SET raised: 0 wins, 1 losses, 2 draws, -1 none */
 
     int   chose;           /* GAME_REMATCH or GAME_LEAVE once you picked */
     int   foe_rematch;     /* 223 OPP_REMATCH arrived */
