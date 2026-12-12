@@ -389,7 +389,19 @@ int main(int argc, char **argv)
         }
 
         /* Your side owns the backdrop from the coin flip into the game. */
-        backdrop_set_takeover(current == SCENE_MATCH || current == SCENE_GAME ? match_found_takeover(&mf) : 0.0f);
+        {
+            /* Your side's color takes the backdrop on the match-found screen and
+             * keeps it through the game. Readied before it got all the way
+             * across? It finishes sweeping over as the board comes up. */
+            float take = current == SCENE_MATCH || current == SCENE_GAME ? match_found_takeover(&mf) : 0.0f;
+            if (current == SCENE_GAME) {
+                float k = fminf(1.0f, game.time / 0.35f), sweep = k * k * (3.0f - 2.0f * k);
+                float sign = mf.side == 'O' ? 1.0f : -1.0f;
+                if (fabsf(take) < sweep)
+                    take = sign * sweep;
+            }
+            backdrop_set_takeover(take);
+        }
         /* No giant X / O or clock behind the queue, match-found and board screens. */
         backdrop_set_emblems(current != SCENE_QUEUE && current != SCENE_MATCH && current != SCENE_GAME);
         backdrop_set_clock(current != SCENE_QUEUE && current != SCENE_MATCH && current != SCENE_GAME);
@@ -401,6 +413,8 @@ int main(int argc, char **argv)
             intro_prerender();
         else
             lightning_prerender();
+        if (current == SCENE_GAME)
+            game_prerender(&game);
         post_begin();            /* the frame goes to the color filter, not straight to the screen */
         ClearBackground(BLACK);
         rlPushMatrix();
@@ -454,6 +468,7 @@ int main(int argc, char **argv)
     lightning_unload();
     title_unload(&title);
     pieces_unload();
+    game_unload();
     net_client_destroy(net);
     local_server_destroy(local);
     CloseWindow();

@@ -83,7 +83,7 @@ Cells are numbered row by row:
 
 After `220 MATCH` both players are `MATCHED`. The server waits up to `TTT_READY_MS` (10 s) for a `READY` from each:
 
-- Both ready: the game starts with `230 BOARD` to both, and X's clock starts then.
+- Both ready: the game starts with `230 BOARD` to both. X's clock starts `TTT_GET_READY_MS` (1.25 s) after that, so nobody loses time while the board appears; a `MOVE` before then gets `403 WRONG_STATE`. The client shows GET READY with a draining bar for that moment, then GO!.
 - Time runs out: the match is called off, with no rating change. A player who sent `READY` gets `210 QUEUED` (back in the queue, at the front). A player who didn't gets `211 LEFT_QUEUE` (back in the lobby).
 - A player who disconnects while `MATCHED` counts as not ready; the other is re-queued at once.
 

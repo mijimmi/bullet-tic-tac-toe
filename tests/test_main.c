@@ -354,6 +354,12 @@ static void test_local_server(void)
     CHECK(strncmp(send_line(s, "MOVE 4"), "403 ", 4) == 0);   /* not ready yet */
     CHECK(strcmp(send_line(s, "READY"), "222 OPP_READY\n230 BOARD ......... X 5000 5000\n") == 0);
 
+    /* The get-ready moment: no moves, and no clock running, until it's over. */
+    now_ms += TTT_GET_READY_MS - 1;
+    CHECK(strncmp(send_line(s, "MOVE 4"), "403 ", 4) == 0);
+    CHECK(strcmp(drain(s), "") == 0);
+    now_ms += 1;
+
     /* Moves go to whoever is to move; clocks only run for the mover. */
     now_ms += 1500;
     CHECK(strcmp(send_line(s, "MOVE 4"), "230 BOARD ....X.... O 3500 5000\n") == 0);
@@ -385,6 +391,7 @@ static void test_local_server(void)
         snprintf(line, sizeof line, " %d\n", round);
         CHECK(strstr(out, line) != NULL);
         send_line(s, "READY");
+        now_ms += TTT_GET_READY_MS;
         /* Alternate who wins so the match can run the full distance. */
         out = play_win_for(s, round % 2 ? side : (side == 'X' ? 'O' : 'X'));
         if (round % 2)
@@ -405,6 +412,7 @@ static void test_local_server(void)
     /* A fresh match starts back at round 1 with a 0-0 score. */
     side = wait_for_match(s, 1);
     send_line(s, "READY");
+    now_ms += TTT_GET_READY_MS;
     out = play_win_for(s, side);
     CHECK(strstr(out, "231 SET 1 0 0 0\n") != NULL);
 
@@ -447,6 +455,7 @@ static void test_local_server_draws(void)
         if (round > 1)
             send_line(s, "REMATCH");
         send_line(s, "READY");
+        now_ms += TTT_GET_READY_MS;
         for (i = 0; i < 9; i++) {
             now_ms += 50;
             snprintf(line, sizeof line, "MOVE %d", DRAW[i]);

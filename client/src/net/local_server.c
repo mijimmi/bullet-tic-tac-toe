@@ -276,7 +276,8 @@ void local_server_send(local_server *s, const char *line, long long now_ms)
             break;
         }
         reply(s, TTT_EV_OPP_READY, "OPP_READY"); /* the foe is you too */
-        ttt_round_start(&s->round, TTT_CLOCK_MS, now_ms);
+        /* A moment to get ready: X's clock starts TTT_GET_READY_MS from now. */
+        ttt_round_start(&s->round, TTT_CLOCK_MS, now_ms + TTT_GET_READY_MS);
         s->state = TTT_STATE_IN_GAME;
         send_board(s, now_ms);
         break;
@@ -286,7 +287,9 @@ void local_server_send(local_server *s, const char *line, long long now_ms)
         long cell = strtol(arg, &end, 10);
         ttt_move_result res;
 
-        if (s->state != TTT_STATE_IN_GAME) {
+        /* Not in a game, or still in the get-ready moment (the clock
+         * hasn't started: its start is still ahead). */
+        if (s->state != TTT_STATE_IN_GAME || now_ms < s->round.turn_started_ms) {
             reply(s, TTT_ERR_WRONG_STATE, "WRONG_STATE");
             break;
         }

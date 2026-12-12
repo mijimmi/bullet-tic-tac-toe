@@ -115,7 +115,9 @@ int match_found_update(match_found *m, float dt, int *auto_ready)
     if (ui_clicked(ui_checkbox_rect(auto_box(), AUTO_LABEL, AUTO_SIZE)))
         *auto_ready = !*auto_ready;
 
-    if (landed(m) && !m->you_ready && (*auto_ready || ui_clicked(READY_BTN))) {
+    /* AUTO-READY waits for your color to finish taking the screen over. */
+    if (landed(m) && !m->you_ready &&
+        ((*auto_ready && m->time >= land + SURGE_DELAY + STRUGGLE + SURGE) || ui_clicked(READY_BTN))) {
         m->you_ready = 1;
         return 1;
     }

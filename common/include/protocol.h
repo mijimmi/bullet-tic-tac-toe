@@ -27,6 +27,10 @@
 #define TTT_READY_MS          10000   /* after 220 MATCH, both must send
                                          READY within this or the match is
                                          called off                       */
+#define TTT_GET_READY_MS      1250    /* after both READY the first 230
+                                         BOARD comes at once, but X's
+                                         clock only starts this much later
+                                         (moves before then: 403)         */
 #define TTT_ROUND_END_MS      1500    /* after 240 RESULT the final board
                                          shows this long, then the
                                          rematch choice opens             */

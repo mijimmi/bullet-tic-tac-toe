@@ -27,6 +27,7 @@ add_executable(ttt_client
     src/gfx/fx.c              # pixel-effect helpers (layers, inking, random)
     src/gfx/rig.c             # spring-driven secondary motion for character sprites
     src/gfx/post.c            # color grade + quantize filter over the whole frame
+    src/gfx/strikes.c         # slash / hammer effects on the board, and breaking it
     src/gfx/ui.c              # shared menu look: palette, pixel icons, buttons
     src/gfx/stats.c           # streak / wins / draws / losses row
     src/gfx/pieces.c          # board + X / O art (placeholders until the PNGs exist)

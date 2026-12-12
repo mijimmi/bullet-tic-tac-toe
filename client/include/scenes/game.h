@@ -9,8 +9,10 @@
  * local test referee. The clocks count down on screen from the last BOARD;
  * the server's numbers are the ones that count.
  *
- * When a round ends, the final board (and winning line) shows for
- * TTT_ROUND_END_MS, then a panel opens over it: who won the round, this
+ * Every mark lands with a small slash (X) or hammer stamp (O), and a
+ * round won on a line ends with the winner breaking the board along it
+ * (gfx/strikes.h). For TTT_ROUND_END_MS the final board shows, then a
+ * panel opens over it: who won the round (their name and side), this
  * match's wins / losses / draws, and REMATCH + LEAVE MATCH (only LEAVE
  * MATCH once the match is over).
  */
@@ -64,6 +66,11 @@ void game_on_message(game_scene *g, const net_message *msg);
 
 /* Input. Returns what to send; for GAME_MOVE the cell is in *cell. */
 game_action game_update(game_scene *g, float dt, int *cell);
+
+/* Texture passes (the board's picture for when it breaks, and the strike
+ * effects): inside BeginDrawing(), before the canvas transform. */
+void game_prerender(const game_scene *g);
+void game_unload(void);
 
 void game_draw(const game_scene *g, const player_profile *you, const player_profile *foe);
 

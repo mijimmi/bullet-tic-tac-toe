@@ -2,7 +2,8 @@
  * pieces.h - the board and the X / O marks: the one place their art lives.
  *
  * PLACEHOLDERS. If these files exist they're used, otherwise the pieces
- * are drawn from plain shapes:
+ * are drawn in code: an X of two blade cuts, an O stamped in like the
+ * hammer's ring, echoing the intro.
  *
  *   assets/sprites/board.png    the empty 3x3 grid, square (360x360 at 1x,
  *                               720x720 at 2x); stretched over the board area
