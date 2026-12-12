@@ -19,12 +19,15 @@ add_executable(ttt_client
     src/main.c                # window, scene switching, input
     src/scenes/title.c        # title screen: logo, characters, nickname, Play
     src/scenes/intro.c        # X slash + O smash: the opening, and the Play transition
+    src/scenes/queue.c        # "finding a foe": your stats, LEAVE
     src/gfx/backdrop.c        # code-drawn background shared by all scenes
     src/gfx/lightning.c       # the strike down the versus seam
     src/gfx/fx.c              # pixel-effect helpers (layers, inking, random)
     src/gfx/rig.c             # spring-driven secondary motion for character sprites
     src/gfx/post.c            # color grade + quantize filter over the whole frame
+    src/gfx/ui.c              # shared menu look: palette, pixel icons, buttons
     src/net/net_client.c      # discovery + TCP (never includes raylib.h)
+    src/net/profile.c         # your rating, wins, losses, streak from the server
 )
 target_include_directories(ttt_client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(ttt_client PRIVATE ttt_common raylib)

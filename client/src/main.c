@@ -7,7 +7,8 @@
  * Usage: ttt_client [--server HOST:PORT]   (skip discovery, e.g. on
  *                                           networks that block broadcast)
  *
- * Keys: F11 borderless fullscreen, F2 color filter on/off.
+ * Keys: F11 borderless fullscreen, F2 color filter on/off, Esc leaves the
+ * matchmaking queue.
  *
  * Dev aids (environment variables):
  *   TTT_FILTER=0            start with the color filter off
@@ -15,7 +16,8 @@
  *                           at those times (seconds since start), then quit
  *                           after the last one; for checking visuals
  *   TTT_AUTOPLAY=x|o        on the title, type "Tester" and press Play by
- *                           itself, with the X (or O) transition
+ *                           itself, with the X (or O) transition; with no
+ *                           server, the queue screen shows made-up stats
  */
 #include <math.h>
 #include <stdio.h>
@@ -30,6 +32,8 @@
 #include "gfx/lightning.h"
 #include "gfx/post.h"
 #include "net/net_client.h"
+#include "net/profile.h"
+#include "scenes/queue.h"
 #include "protocol.h"
 #include "scenes/title.h"
 
@@ -42,27 +46,26 @@ typedef enum {
     SCENE_RESULT    /* win/loss/draw + rating delta, auto back to QUEUE  */
 } scene;
 
-/* "FINDING A FOE..." in raylib's pixel font, colored like the Play label
- * (cream with a hard ink shadow down-left), and the player's name under it. */
-static void draw_queue(const title_scene *t, float time)
+/* Opens the window bigger than the canvas: most of the screen's height,
+ * a bit wider than the canvas's shape so the characters get room at the
+ * sides, centered. */
+static void size_window(void)
 {
-    static const Color INK = { 30, 22, 38, 255 }, CREAM = { 255, 240, 226, 255 };
-    const float size = 40.0f, spacing = 4.0f;
-    const char *dots = "..." + (3 - (int)(time * 2.0f) % 4); /* "", ".", "..", "..." */
-    const char *title = TextFormat("FINDING A FOE%s", dots);
-    Font font = GetFontDefault();
-    /* Measured with all three dots so the words don't shift as dots come and go. */
-    float w = MeasureTextEx(font, "FINDING A FOE...", size, spacing).x;
-    float x = floorf((SCREEN_W - w) / 2.0f), y = 318.0f;
-    Vector2 m;
+    int mon = GetCurrentMonitor();
+    int mw = GetMonitorWidth(mon), mh = GetMonitorHeight(mon);
+    int h, w;
 
-    backdrop_draw(time);
-    DrawTextEx(font, title, (Vector2){ x - 3.0f, y + 3.0f }, size, spacing, INK);
-    DrawTextEx(font, title, (Vector2){ x, y }, size, spacing, CREAM);
-
-    m = MeasureTextEx(font, t->nick, 30.0f, 3.0f);
-    DrawTextEx(font, t->nick, (Vector2){ floorf((SCREEN_W - m.x) / 2.0f) - 2.0f, y + 76.0f }, 30.0f, 3.0f, INK);
-    DrawTextEx(font, t->nick, (Vector2){ floorf((SCREEN_W - m.x) / 2.0f), y + 74.0f }, 30.0f, 3.0f, WHITE);
+    if (mw <= 0 || mh <= 0)
+        return;
+    h = (int)(mh * 0.82f);
+    w = (int)(h * 1.25f * SCREEN_W / SCREEN_H);
+    if (w > (int)(mw * 0.9f))
+        w = (int)(mw * 0.9f);
+    if (h < SCREEN_H || w < SCREEN_W)
+        return;   /* small screen: keep the canvas's own size */
+    SetWindowSize(w, h);
+    SetWindowPosition(GetMonitorPosition(mon).x + (mw - w) / 2,
+                      (int)GetMonitorPosition(mon).y + (mh - h) / 2);
 }
 
 /* Scenes are laid out on a fixed SCREEN_W x SCREEN_H canvas. Each frame
@@ -94,6 +97,8 @@ int main(int argc, char **argv)
     scene current = SCENE_INTRO;
     net_client *net;
     title_scene title;
+    player_profile profile;
+    int   sent_login = 0;      /* LOGIN goes out once; after leaving, Play only re-JOINs */
     float scene_time = 0.0f;
     int   playing_out = 0;     /* Play was pressed: the slash + smash runs over the title */
     float whiteout = 0.0f;     /* white flash fading out after the intro or a transition */
@@ -118,6 +123,7 @@ int main(int argc, char **argv)
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE);
     InitWindow(SCREEN_W, SCREEN_H, "Tick Tock Foes");
     SetWindowMinSize(SCREEN_W / 2, SCREEN_H / 2);
+    size_window();
     SetTargetFPS(60);
     SetExitKey(KEY_NULL); /* Esc should not quit while typing a name */
 
@@ -131,6 +137,7 @@ int main(int argc, char **argv)
         post_toggle();
     intro_start(INTRO_FULL);
     net = net_client_create();
+    profile_reset(&profile, "");
 
     while (!WindowShouldClose()) {
         net_message msg;
@@ -149,6 +156,7 @@ int main(int argc, char **argv)
 
         /* 1. Network: drain everything that arrived this frame. */
         while (net && net_client_poll(net, &msg) == 1) {
+            profile_apply(&profile, &msg);   /* WELCOME, STATS, RESULT carry our numbers */
             /* TODO(client): switch (msg.code) -> update state / scene */
         }
 
@@ -178,9 +186,19 @@ int main(int argc, char **argv)
                 }
                 /* TODO(networking): these only go out once net_client
                  * connects (discovery + connect happen before this). */
+                if (!sent_login)
+                    profile_reset(&profile, title.nick);
                 if (net) {
-                    net_client_send(net, TextFormat("LOGIN %s", title.nick));
+                    if (!sent_login)
+                        net_client_send(net, TextFormat("LOGIN %s", title.nick));
                     net_client_send(net, "JOIN");
+                }
+                sent_login = 1;
+                if (autoplay && !(net && net_client_is_connected(net))) {
+                    /* No server to ask: pretend it said hello, to see the stats. */
+                    net_message fake = { TTT_OK_WELCOME, "" };
+                    snprintf(fake.text, sizeof fake.text, "WELCOME %s 1000 12 5 1 3 4", profile.nick);
+                    profile_apply(&profile, &fake);
                 }
                 /* Half the show each time: the X or the O, at random. */
                 if (autoplay)
@@ -191,6 +209,13 @@ int main(int argc, char **argv)
             }
             break;
         case SCENE_QUEUE:
+            if (queue_update()) {
+                if (net)
+                    net_client_send(net, "LEAVE");
+                current = SCENE_LOGIN;
+                whiteout = 0.6f;
+            }
+            break;
         case SCENE_GAME:
         case SCENE_RESULT:
             /* TODO(client) */
@@ -220,7 +245,7 @@ int main(int argc, char **argv)
                 intro_draw();
             break;
         case SCENE_QUEUE:
-            draw_queue(&title, scene_time);
+            queue_draw(&profile, scene_time);
             break;
         case SCENE_GAME:
         case SCENE_RESULT:
