@@ -20,6 +20,7 @@ const char *ttt_command_name(ttt_command cmd)
     case TTT_CMD_LEAVE: return "LEAVE";
     case TTT_CMD_MOVE:  return "MOVE";
     case TTT_CMD_READY: return "READY";
+    case TTT_CMD_REMATCH: return "REMATCH";
     case TTT_CMD_STATS: return "STATS";
     case TTT_CMD_PING:  return "PING";
     case TTT_CMD_QUIT:  return "QUIT";

@@ -6,6 +6,9 @@
  *
  * Usage: ttt_client [--server HOST:PORT]   (skip discovery, e.g. on
  *                                           networks that block broadcast)
+ *        ttt_client --local                local test mode: no server, you
+ *                                           play both sides against "Rival"
+ *                                           (see net/local_server.h)
  *
  * Keys: F11 borderless fullscreen, F2 color filter on/off, Esc leaves the
  * matchmaking queue.
@@ -26,15 +29,19 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "raylib.h"
 #include "rlgl.h"
 
 #include "gfx/backdrop.h"
 #include "scenes/intro.h"
+#include "scenes/game.h"
 #include "scenes/match_found.h"
+#include "gfx/pieces.h"
 #include "gfx/lightning.h"
 #include "gfx/post.h"
+#include "net/local_server.h"
 #include "net/net_client.h"
 #include "net/profile.h"
 #include "scenes/queue.h"
@@ -48,7 +55,8 @@ typedef enum {
     SCENE_QUEUE,    /* "finding opponent..."            <- 220 MATCH     */
     SCENE_MATCH,    /* both players, coin flip for X/O  -> READY         */
     SCENE_GAME,     /* board + both clocks, click cells -> MOVE <cell>   */
-    SCENE_RESULT    /* win/loss/draw + rating delta, auto back to QUEUE  */
+                    /* then REMATCH (-> 220 MATCH: ROUND N) or LEAVE     */
+    SCENE_RESULT    /* unused: the round's result shows on the board     */
 } scene;
 
 /* Opens the window bigger than the canvas: most of the screen's height,
@@ -97,10 +105,22 @@ static canvas_fit fit_canvas(void)
     return f;
 }
 
+/* Where the client's lines go: the local test referee with --local,
+ * otherwise the server. Both answer through the same polling below. */
+static void send_line(net_client *net, local_server *local, const char *line)
+{
+    if (local)
+        local_server_send(local, line, (long long)(GetTime() * 1000.0));
+    else if (net)
+        net_client_send(net, line);
+}
+
 int main(int argc, char **argv)
 {
     scene current = SCENE_INTRO;
     net_client *net;
+    local_server *local = NULL;   /* --local: no server, the referee runs in here */
+    game_scene game;
     title_scene title;
     player_profile profile;
     player_profile foe;        /* the opponent on the match-found screen */
@@ -127,7 +147,14 @@ int main(int argc, char **argv)
         }
     }
 
-    (void)argc; (void)argv; /* TODO(client): parse --server */
+    {
+        int i;
+        for (i = 1; i < argc; i++) {
+            if (strcmp(argv[i], "--local") == 0)
+                local = local_server_create((unsigned)time(NULL));
+            /* TODO(client): parse --server HOST:PORT */
+        }
+    }
 
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE);
     InitWindow(SCREEN_W, SCREEN_H, "Tick Tock Foes");
@@ -140,15 +167,17 @@ int main(int argc, char **argv)
     ChangeDirectory(GetApplicationDirectory());
 
     title_load(&title);
+    pieces_load();
     lightning_init();
     post_init();
     if (filter_env && filter_env[0] == '0')
         post_toggle();
     intro_start(INTRO_FULL);
-    net = net_client_create();
+    net = local ? NULL : net_client_create();
     profile_reset(&profile, "");
     profile_reset(&foe, "");
     memset(&mf, 0, sizeof mf);
+    memset(&game, 0, sizeof game);
     if (autoready_env && autoready_env[0] == '1')
         auto_ready = 1;
 
@@ -173,10 +202,10 @@ int main(int argc, char **argv)
             net_message fake[2];
             int fake_n = 0, fake_i = 0;
 
-            if (autoplay && !(net && net_client_is_connected(net))) {
+            if (autoplay && !local && !(net && net_client_is_connected(net))) {
                 if (current == SCENE_QUEUE && scene_time >= 2.5f && scene_time - dt < 2.5f) {
                     fake[0].code = TTT_EV_MATCH;
-                    snprintf(fake[0].text, sizeof fake[0].text, "MATCH %c Rival 1040 6000", autoplay[0] == 'o' ? 'O' : 'X');
+                    snprintf(fake[0].text, sizeof fake[0].text, "MATCH %c Rival 1040 %d", autoplay[0] == 'o' ? 'O' : 'X', TTT_CLOCK_MS);
                     fake[1].code = TTT_OK_STATS;
                     snprintf(fake[1].text, sizeof fake[1].text, "STATS Rival 1040 9 7 2 3 5");
                     fake_n = 2;
@@ -195,17 +224,19 @@ int main(int argc, char **argv)
             for (;;) {
                 if (fake_i < fake_n)
                     msg = fake[fake_i++];
-                else if (!(net && net_client_poll(net, &msg) == 1))
+                else if (local ? local_server_poll(local, &msg, (long long)(GetTime() * 1000.0)) != 1
+                               : !(net && net_client_poll(net, &msg) == 1))
                     break;
                 profile_apply(&profile, &msg);   /* WELCOME, STATS, RESULT carry our numbers */
 
                 switch (msg.code) {
                 case TTT_EV_MATCH:
-                    if (current == SCENE_QUEUE && match_found_start(&mf, msg.text)) {
-                        profile_reset(&foe, mf.foe_nick);
+                    /* From the queue: a new match. From the board: a rematch (ROUND N). */
+                    if ((current == SCENE_QUEUE || current == SCENE_GAME) && match_found_start(&mf, msg.text)) {
+                        if (strcmp(foe.nick, mf.foe_nick) != 0)
+                            profile_reset(&foe, mf.foe_nick);
                         foe.rating = mf.foe_rating;
-                        if (net)
-                            net_client_send(net, TextFormat("STATS %s", mf.foe_nick));
+                        send_line(net, local, TextFormat("STATS %s", mf.foe_nick));
                         current = SCENE_MATCH;
                         scene_time = 0.0f;
                         whiteout = 0.7f;
@@ -220,21 +251,40 @@ int main(int argc, char **argv)
                         match_found_foe_ready(&mf);
                     break;
                 case TTT_EV_BOARD:
-                    /* Both were ready: the game is on. */
+                    /* Both were ready: the round is on. */
                     if (current == SCENE_MATCH) {
+                        game_begin(&game, mf.side, mf.round, local != NULL);
                         current = SCENE_GAME;
                         scene_time = 0.0f;
                     }
-                    /* TODO(client): hand the board to the game scene. */
+                    if (current == SCENE_GAME)
+                        game_on_message(&game, &msg);
+                    break;
+                case TTT_EV_RESULT:
+                    if (current == SCENE_GAME) {
+                        game_on_message(&game, &msg);
+                        /* Our numbers come in the RESULT; ask for the foe's new ones. */
+                        send_line(net, local, TextFormat("STATS %s", foe.nick));
+                    }
+                    break;
+                case TTT_EV_SET:
+                case TTT_EV_OPP_REMATCH:
+                    if (current == SCENE_GAME)
+                        game_on_message(&game, &msg);
                     break;
                 case TTT_OK_QUEUED:
-                    if (current == SCENE_MATCH) {   /* the foe didn't ready up: back in line */
+                    /* The foe didn't ready up, the match ended, or someone left
+                     * it: back in line. */
+                    if (current == SCENE_MATCH || current == SCENE_GAME) {
+                        if (current == SCENE_GAME)
+                            whiteout = 0.6f;
                         current = SCENE_QUEUE;
                         scene_time = 0.0f;
                     }
                     break;
                 case TTT_OK_LEFT_QUEUE:
-                    if (current == SCENE_MATCH) {   /* we didn't ready up in time */
+                    /* We didn't ready up, or didn't pick REMATCH, in time. */
+                    if (current == SCENE_MATCH || current == SCENE_GAME) {
                         current = SCENE_LOGIN;
                         whiteout = 0.6f;
                     }
@@ -277,20 +327,20 @@ int main(int argc, char **argv)
                  * sees the disconnect) and start a fresh one for the new name.
                  * Same name: just JOIN again. */
                 if (logged_in_as[0] && strcmp(logged_in_as, title.nick) != 0) {
-                    net_client_destroy(net);
-                    net = net_client_create();
-                    /* TODO(networking): reconnect here like at startup. */
+                    if (!local) {   /* the local referee takes a new LOGIN from the lobby */
+                        net_client_destroy(net);
+                        net = net_client_create();
+                        /* TODO(networking): reconnect here like at startup. */
+                    }
                     logged_in_as[0] = '\0';
                 }
                 if (!logged_in_as[0]) {
                     profile_reset(&profile, title.nick);
-                    if (net)
-                        net_client_send(net, TextFormat("LOGIN %s", title.nick));
+                    send_line(net, local, TextFormat("LOGIN %s", title.nick));
                     strcpy(logged_in_as, title.nick);
                 }
-                if (net)
-                    net_client_send(net, "JOIN");
-                if (autoplay && !profile.known && !(net && net_client_is_connected(net))) {
+                send_line(net, local, "JOIN");
+                if (autoplay && !local && !profile.known && !(net && net_client_is_connected(net))) {
                     /* No server to ask: pretend it said hello, to see the stats. */
                     net_message fake = { TTT_OK_WELCOME, "" };
                     snprintf(fake.text, sizeof fake.text, "WELCOME %s 1000 12 5 1 3 4", profile.nick);
@@ -306,20 +356,33 @@ int main(int argc, char **argv)
             break;
         case SCENE_QUEUE:
             if (queue_update()) {
-                if (net)
-                    net_client_send(net, "LEAVE");
+                send_line(net, local, "LEAVE");
                 current = SCENE_LOGIN;
                 whiteout = 0.6f;
             }
             break;
         case SCENE_MATCH:
-            if (match_found_update(&mf, dt, &auto_ready) && net)
-                net_client_send(net, "READY");
+            if (match_found_update(&mf, dt, &auto_ready))
+                send_line(net, local, "READY");
             break;
-        case SCENE_GAME:
+        case SCENE_GAME: {
+            int cell = -1;
             match_found_animate(&mf, dt);   /* lets the backdrop push finish */
-            /* TODO(client) */
+            switch (game_update(&game, dt, &cell)) {
+            case GAME_MOVE:
+                send_line(net, local, TextFormat("MOVE %d", cell));
+                break;
+            case GAME_REMATCH:
+                send_line(net, local, "REMATCH");
+                break;
+            case GAME_LEAVE:
+                send_line(net, local, "LEAVE");
+                break;
+            default:
+                break;
+            }
             break;
+        }
         case SCENE_RESULT:
             /* TODO(client) */
             break;
@@ -327,9 +390,9 @@ int main(int argc, char **argv)
 
         /* Your side owns the backdrop from the coin flip into the game. */
         backdrop_set_takeover(current == SCENE_MATCH || current == SCENE_GAME ? match_found_takeover(&mf) : 0.0f);
-        /* No giant X / O or clock behind the queue and match-found panels. */
-        backdrop_set_emblems(current != SCENE_QUEUE && current != SCENE_MATCH);
-        backdrop_set_clock(current != SCENE_QUEUE && current != SCENE_MATCH);
+        /* No giant X / O or clock behind the queue, match-found and board screens. */
+        backdrop_set_emblems(current != SCENE_QUEUE && current != SCENE_MATCH && current != SCENE_GAME);
+        backdrop_set_clock(current != SCENE_QUEUE && current != SCENE_MATCH && current != SCENE_GAME);
 
         /* 3. Draw it. */
         BeginDrawing();
@@ -360,7 +423,7 @@ int main(int argc, char **argv)
             match_found_draw(&mf, &profile, &foe, auto_ready);
             break;
         case SCENE_GAME:
-            backdrop_draw(scene_time);   /* TODO(client): the board and clocks */
+            game_draw(&game, &profile, &foe);
             break;
         case SCENE_RESULT:
             /* TODO(client) */
@@ -390,7 +453,9 @@ int main(int argc, char **argv)
     post_unload();
     lightning_unload();
     title_unload(&title);
+    pieces_unload();
     net_client_destroy(net);
+    local_server_destroy(local);
     CloseWindow();
     return 0;
 }

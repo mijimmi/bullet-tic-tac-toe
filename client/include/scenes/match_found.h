@@ -1,6 +1,9 @@
 /*
  * match_found.h - the MATCH FOUND! screen between the queue and the game.
  *
+ * It also opens before every rematch, headed "ROUND N" instead: each
+ * round gets its own coin flip and ready check (220 MATCH ... <round>).
+ *
  * Shows you and your foe side by side (name, rating, streak, wins, draws,
  * losses), then flips a coin for X and O. The server already picked the
  * sides (220 MATCH); the flip only reveals them, with a random number of
@@ -24,6 +27,7 @@
 
 typedef struct {
     char  side;                        /* 'X' or 'O': yours */
+    int   round;                       /* 1 = a new match, 2.. = a rematch */
     char  foe_nick[TTT_MAX_NICK + 1];
     int   foe_rating;
     float time;                        /* seconds since the screen opened */
@@ -32,7 +36,8 @@ typedef struct {
     float flip_end[MF_MAX_FLIPS];      /* when each turn ends (seconds) */
 } match_found;
 
-/* Opens the screen from a 220 MATCH line's text ("MATCH X bob 1185 6000").
+/* Opens the screen from a 220 MATCH line's text ("MATCH X bob 1185 5000",
+ * or with a round number on the end: "MATCH O bob 1185 5000 2").
  * Returns 0 if the line doesn't parse. */
 int  match_found_start(match_found *m, const char *text);
 

@@ -26,12 +26,17 @@ This is the contract between server and client. `common/include/protocol.h` hold
 
 ```
 CONNECTED --LOGIN--> LOBBY --JOIN--> WAITING --paired--> MATCHED --both READY--> IN_GAME
-                       ^               ^  |                 |                       |
-                       |               |  +--LEAVE--> LOBBY |                       |
-                       |               +--foe not ready-----+                       |
-                       +------------------you not ready-----+                       |
-                                       +-----------------game over------------------+   (auto re-queue)
+                       ^               ^  |               ^  |                      |
+                       |               |  +--LEAVE--> LOBBY  |              round over
+                       |               +--foe not ready------+                      v
+                       +------------------you not ready------+                 ROUND_OVER
+                       |               |                     ^                      |
+                       |               |                     +----both REMATCH------+
+                       |               +--LEAVE (either), or match over + 10 s------+
+                       +------------------you didn't choose in 10 s ----------------+
 ```
+
+A **match** is up to `TTT_SET_MAX_ROUNDS` (5) rounds against the same opponent, ending early once someone has `TTT_SET_WINS_NEEDED` (3) round wins. A draw uses up a round. There is no automatic re-queue after a round: see [Rounds and rematches](#rounds-and-rematches).
 
 The server rejects a command sent in the wrong state with `403 WRONG_STATE`.
 
@@ -41,8 +46,10 @@ The server rejects a command sent in the wrong state with `403 WRONG_STATE`.
 |---|---|---|
 | `LOGIN <nick>` | CONNECTED | `200 WELCOME <nick> <rating> <w> <l> <d> <streak> <best_streak>` |
 | `JOIN` | LOBBY | `210 QUEUED` |
-| `LEAVE` | WAITING, or IN_GAME (applies after this game) | `211 LEFT_QUEUE` |
+| `LEAVE` | WAITING | `211 LEFT_QUEUE` |
+| `LEAVE` | ROUND_OVER ("leave match") | `210 QUEUED` to **both** players |
 | `READY` | MATCHED | none to you; your opponent gets `222 OPP_READY` |
+| `REMATCH` | ROUND_OVER, match not over | none to you; your opponent gets `223 OPP_REMATCH` |
 | `MOVE <cell>` | IN_GAME, your turn | `230 BOARD ...` sent to **both** players |
 | `STATS [nick]` | any, after LOGIN | `250 STATS <nick> <rating> <w> <l> <d> <streak> <best_streak>` |
 | `PING` | any | `201 PONG` |
@@ -64,11 +71,13 @@ Cells are numbered row by row:
 
 | Event | Meaning |
 |---|---|
-| `220 MATCH <X\|O> <opp_nick> <opp_rating> <clock_ms>` | You were paired. X moves first. |
+| `220 MATCH <X\|O> <opp_nick> <opp_rating> <clock_ms> [<round>]` | You were paired (round 1), or both chose `REMATCH` (round 2+). X moves first. A missing `round` means 1. |
 | `222 OPP_READY` | Your opponent sent `READY`. |
+| `223 OPP_REMATCH` | Your opponent sent `REMATCH`. |
 | `230 BOARD <cells> <turn> <x_ms> <o_ms>` | The board after a move (and once at game start, when both players are ready). `cells` is 9 chars of `X`, `O` or `.`; `turn` is `X`, `O`, or `-` if the game is over; `x_ms`/`o_ms` are the time each player has left. |
-| `240 RESULT <WIN\|LOSS\|DRAW> <reason> <new_rating> <delta>` | Game over. `reason` is `LINE`, `FULL`, `TIMEOUT` or `FORFEIT`. |
-| `210 QUEUED` | Sent about 1.5 s after RESULT (`TTT_REQUEUE_DELAY_MS`): you are back in the queue. |
+| `240 RESULT <WIN\|LOSS\|DRAW> <reason> <new_rating> <delta>` | The round is over. `reason` is `LINE`, `FULL`, `TIMEOUT` or `FORFEIT`. Rating and W-L-D change after **every round**. |
+| `231 SET <your_wins> <opp_wins> <draws> <over>` | Right after every `240 RESULT`: the match score so far, from your side. `over` is `1` when no more rounds can be played. |
+| `210 QUEUED` | You are back in the queue: the match ended (someone chose leave, or it was over and 10 s passed), or a ready check failed. |
 
 ### Match found: ready check
 
@@ -78,7 +87,20 @@ After `220 MATCH` both players are `MATCHED`. The server waits up to `TTT_READY_
 - Time runs out: the match is called off, with no rating change. A player who sent `READY` gets `210 QUEUED` (back in the queue, at the front). A player who didn't gets `211 LEFT_QUEUE` (back in the lobby).
 - A player who disconnects while `MATCHED` counts as not ready; the other is re-queued at once.
 
-The server picks X and O at random when it pairs them. The client's coin-flip animation on the match-found screen only reveals the side in `220 MATCH`, and the client sends `READY` only after that, so a fast player can't skip past seeing it. The client also sends `STATS <opp_nick>` to show the opponent's record on that screen.
+The server picks X and O at random for every round (each `220 MATCH`). The client's coin-flip animation on the match-found screen only reveals the side in `220 MATCH`, and the client sends `READY` only after that, so a fast player can't skip past seeing it. The client also sends `STATS <opp_nick>` to show the opponent's record on that screen.
+
+### Rounds and rematches
+
+After each round's `240 RESULT` + `231 SET`, both players are `ROUND_OVER`:
+
+- The client shows the final board for `TTT_ROUND_END_MS` (1.5 s), then the result with REMATCH and LEAVE MATCH buttons. The server gives both players `TTT_ROUND_END_MS + TTT_REMATCH_MS` (1.5 s + 10 s) from the RESULT to choose.
+- Both send `REMATCH`: a new `220 MATCH` with the next round number. Sides are flipped again, and the ready check above runs again (the client's screen says "ROUND N" instead of "MATCH FOUND!").
+- Either sends `LEAVE`: the match ends and both get `210 QUEUED`.
+- Time runs out: a player who sent `REMATCH` gets `210 QUEUED`; a player who chose nothing gets `211 LEFT_QUEUE` (back to the lobby/title).
+- Once `231 SET ... 1` says the match is over, `REMATCH` gets `403 WRONG_STATE`. Only `LEAVE` remains, and if nobody sends it, both get `210 QUEUED` when the time runs out.
+- A player who disconnects mid-round loses that round by `FORFEIT` and the match ends; the other gets `240`, `231` and then `210 QUEUED`.
+
+There is no "match winner" message or screen; only rounds have results.
 
 ### Errors
 
@@ -97,11 +119,11 @@ The server picks X and O at random when it pairs them. The client's coin-flip an
 
 ## 3. Bullet clock
 
-- Chess-clock style: each player gets `TTT_CLOCK_MS` (6000 ms) for the **whole game**. Only the clock of the player to move runs.
+- Chess-clock style: each player gets `TTT_CLOCK_MS` (5000 ms) for the **whole round**. Only the clock of the player to move runs. Nothing is added back after a move.
 - The server's clock is the one that counts. The client counts down on screen from the last `230 BOARD` values, so the display looks live.
 - When a clock reaches 0, that player loses with `TIMEOUT`.
-- If a player disconnects during a game, the opponent wins with `FORFEIT`.
-- *Open question for the group:* a 6 s clock for the whole game (current plan) or a 6 s limit per move that resets each turn? Only the `match.c` logic and this section would change.
+- If a player disconnects during a round, the opponent wins with `FORFEIT`.
+- `common/src/round.c` has the board + clock logic as pure functions (`ttt_round_*`); the server's `match.c` can use it directly.
 
 ## 4. Example session
 
@@ -110,20 +132,28 @@ C: LOGIN alice
 S: 200 WELCOME alice 1200 0 0 0 0 0
 C: JOIN
 S: 210 QUEUED
-S: 220 MATCH X bob 1185 6000
+S: 220 MATCH X bob 1185 5000 1
 C: STATS bob
 S: 250 STATS bob 1185 7 9 2 0 3
 C: READY
 S: 222 OPP_READY
-S: 230 BOARD ......... X 6000 6000
+S: 230 BOARD ......... X 5000 5000
 C: MOVE 4
-S: 230 BOARD ....X.... O 5310 6000
+S: 230 BOARD ....X.... O 4310 5000
 C: MOVE 0
 S: 405 NOT_YOUR_TURN
 ...
+S: 230 BOARD XXXOO.... - 5120 4890
 S: 240 RESULT WIN LINE 1216 +16
-S: 210 QUEUED
-S: 220 MATCH O carol 1230 6000
+S: 231 SET 1 0 0 0
+C: REMATCH
+S: 223 OPP_REMATCH
+S: 220 MATCH O bob 1169 5000 2
 C: READY
 ...
+S: 240 RESULT LOSS TIMEOUT 1201 -15
+S: 231 SET 1 3 0 1
+C: LEAVE
+S: 210 QUEUED
+S: 220 MATCH O carol 1230 5000 1
 ```

@@ -1,9 +1,9 @@
 # Bullet Tic-Tac-Toe
 
-A networked tic-tac-toe game in C. The server matchmakes and referees, and the clients use a raylib GUI. Games are fast (about 6 seconds on each player's clock), and when a game ends the server queues your next one right away, so games keep coming.
+A networked tic-tac-toe game in C. The server matchmakes and referees, and the clients use a raylib GUI. Rounds are fast (5 seconds on each player's clock), and a match against the same opponent runs up to 5 rounds, first to 3 wins, with a rematch choice after each round.
 
-> **Status:** project setup only. The modules exist with TODO stubs; no game logic yet.
-> Start with [docs/TEAM.md](docs/TEAM.md) to find your part.
+> **Status:** the game rules, bullet clock, match/rematch rules, rating maths, the protocol and the whole game screen are done and tested. You can play it today with `ttt_client --local` (no server needed). **Not written yet:** the server (`server/`) and the client's network code (`client/src/net/net_client.c`), which are still TODO stubs.
+> Start with [docs/TEAM.md](docs/TEAM.md) to find your part, and [Handover for the server and networking team](#handover-for-the-server-and-networking-team) below.
 
 ## How it works
 
@@ -20,7 +20,8 @@ A networked tic-tac-toe game in C. The server matchmakes and referees, and the c
 - **Discovery:** the client finds the server by itself (UDP broadcast), so nobody types an IP address.
 - **Matchmaking:** players with close ratings are paired first. The allowed rating gap grows the longer someone waits.
 - **Referee:** the server validates every move and runs both chess-style clocks. If your clock runs out you lose; if you disconnect you forfeit.
-- **Stats:** the server tracks an Elo rating, wins, losses, draws and win streak for each nickname.
+- **Matches:** up to 5 rounds against the same opponent, first to 3 wins. After every round both players choose REMATCH or LEAVE MATCH (10 s). Sides are decided by a coin flip each round.
+- **Stats:** Elo rating (start 1200, K=32) plus wins, losses and draws, updated after every round. Kept in memory only, so they reset when the server restarts.
 
 Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (wire format) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (modules, loops, rating).
 
@@ -34,6 +35,8 @@ common/              shared by server + client (no raylib here)
     protocol         ports, commands, reply codes, line parsing
     net              sockets that work on macOS, Linux and Windows
     board            tic-tac-toe rules (used to validate moves)
+    round            one round: board + both player clocks, who won and why
+    set              one match: score over up to 5 rounds, first to 3
     rating           Elo rating
 server/              ttt_server
   include/  src/
@@ -46,9 +49,10 @@ server/              ttt_server
 client/              ttt_client
   src/main.c         window, scene switching, input
   include/  src/     grouped the same way on both sides:
-    scenes/          one screen each: title (name + Play), intro (X slash, O smash)
-    gfx/             backdrop, lightning, fx (pixel-effect helpers)
+    scenes/          one screen each: intro, title, queue, match found, game
+    gfx/             backdrop, lightning, fx, pieces (board + X/O art, placeholders)
     net/             net_client: discovery + non-blocking TCP (no raylib here)
+                     local_server: a fake server for --local (no raylib here)
 assets/              art, UI, fonts, sounds, music (see assets/README.md)
 tests/               unit tests (ctest)
 tools/               asset scripts (make_tock_smash.py bakes the smashed TOCK)
@@ -63,7 +67,7 @@ You need a C compiler and **CMake 3.16+**. The first client build downloads and 
 |---|---|
 | macOS | `xcode-select --install` and `brew install cmake` |
 | Ubuntu/Debian | `sudo apt install build-essential cmake libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev` |
-| Windows | Visual Studio 2022 with "Desktop development with C++" (it includes CMake). Use the *x64 Native Tools* prompt. |
+| Windows | Visual Studio 2022 (or just the Build Tools) with "Desktop development with C++" (it includes CMake). Use the *x64 Native Tools* prompt, then add `-C Debug` to `ctest`. Alternative: MSYS2 UCRT64 with `pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja git`, then `cmake -S . -B build -G Ninja`. |
 
 ```bash
 cmake -S . -B build
@@ -75,6 +79,7 @@ Executables end up in `build/server/` and `build/client/` (on Windows with Visua
 ```bash
 ./build/server/ttt_server            # start the server
 ./build/client/ttt_client            # start a client (run several to test)
+./build/client/ttt_client --local    # no server: play both sides against "Rival"
 ctest --test-dir build --output-on-failure
 ```
 
@@ -92,6 +97,29 @@ The protocol is plain text, so `nc` (netcat) can stand in for a client:
 nc localhost 45455                                    # then type: LOGIN alice
 echo "DISCOVER TTT/1" | nc -u -w1 127.0.0.1 45454     # test discovery
 ```
+
+## Handover for the server and networking team
+
+Everything the server needs to referee a game already exists as plain C in `common/`. You don't have to re-implement any rules.
+
+| You need to... | Use | Where |
+|---|---|---|
+| Check a move, find a win or draw | `ttt_board_*` | `common/include/board.h` |
+| Run one round: board, both clocks, timeout, forfeit | `ttt_round_*` (`ttt_round_move`, `ttt_round_tick`, `ttt_round_ms_until_timeout` for the `select()` timeout) | `common/include/round.h` |
+| Track the match score, 5 rounds / first to 3 | `ttt_set_*` | `common/include/set.h` |
+| Update ratings after each round | `ttt_rating_*` | `common/include/rating.h` |
+| Constants (5 s clock, 10 s ready and rematch windows) | `TTT_CLOCK_MS`, `TTT_READY_MS`, `TTT_REMATCH_MS`... | `common/include/protocol.h` |
+
+A working example of a server's state machine is `client/src/net/local_server.c`. It speaks the real protocol (login, queue, match, ready, moves, results, rematch, leave, stats) for a single player against "Rival", and `tests/test_main.c` drives it through full matches. Copy its logic into `server/` and extend it from one match to many (a `select()` loop, one state per connection). The protocol is in [docs/PROTOCOL.md](docs/PROTOCOL.md).
+
+Things the server has to get right:
+
+- **Server's clock is the truth.** Send both clocks in every `230 BOARD`; the client only counts down for show. Use `ttt_round_ms_until_timeout` so an idle player still loses on time.
+- **Each round has its own state.** After `240 RESULT` and `231 SET`, wait for `REMATCH` / `LEAVE` from both players. There is no automatic re-queue. See "Rounds and rematches" in the protocol doc for what happens on each timeout.
+- **Disconnects.** A player who drops mid-round forfeits the round, and the match ends. The opponent gets `240 RESULT WIN FORFEIT`, `231 SET`, then `210 QUEUED` (see PROTOCOL.md, "Rounds and rematches").
+- **Stats live in memory.** Rating and W-L-D are kept per nickname and lost on restart. Update them after every round, draws included.
+- **Test without the client.** `nc localhost 45455` works for every command. See above.
+- **Don't include `raylib.h` and `net.h` in one file.** Winsock and raylib clash on Windows.
 
 ## Contributing
 

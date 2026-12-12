@@ -6,8 +6,11 @@
 #include <string.h>
 
 #include "board.h"
+#include "net/local_server.h"
 #include "protocol.h"
 #include "rating.h"
+#include "round.h"
+#include "set.h"
 
 static int failures = 0;
 
@@ -25,16 +28,454 @@ static void test_constants(void)
     CHECK(TTT_BOARD_CELLS == 9);
     CHECK(TTT_DISCOVERY_PORT != TTT_DEFAULT_TCP_PORT);
     CHECK(strcmp(ttt_command_name(TTT_CMD_MOVE), "MOVE") == 0);
+    CHECK(strcmp(ttt_command_name(TTT_CMD_REMATCH), "REMATCH") == 0);
+    CHECK(TTT_CLOCK_MS == 5000);
 }
 
-/* TODO: once implemented, add tests for
- *   ttt_parse_command, ttt_nick_is_valid,
- *   ttt_board_play / ttt_board_outcome (every win line, draw, bad moves),
- *   ttt_rating_expected / ttt_rating_update. */
+/* ---- Board ------------------------------------------------------------------ */
+
+/* Plays cells in order, X first, alternating. Returns the last result. */
+static ttt_move_result play_all(ttt_board *b, const int *cells, int n)
+{
+    ttt_move_result r = TTT_MOVE_OK;
+    int i;
+    for (i = 0; i < n && r == TTT_MOVE_OK; i++)
+        r = ttt_board_play(b, b->turn, cells[i]);
+    return r;
+}
+
+static void test_board_start(void)
+{
+    ttt_board b;
+    char s[TTT_BOARD_CELLS + 1];
+    ttt_board_init(&b);
+    ttt_board_to_string(&b, s);
+    CHECK(strcmp(s, ".........") == 0);
+    CHECK(b.turn == TTT_X);
+    CHECK(ttt_board_outcome(&b) == TTT_ONGOING);
+}
+
+static void test_every_win_line(void)
+{
+    static const int LINES[8][3] = {
+        { 0, 1, 2 }, { 3, 4, 5 }, { 6, 7, 8 }, { 0, 3, 6 },
+        { 1, 4, 7 }, { 2, 5, 8 }, { 0, 4, 8 }, { 2, 4, 6 },
+    };
+    int i, j, k;
+    for (i = 0; i < 8; i++) {
+        /* X takes the line; O plays the first cells off it. Check both marks. */
+        for (k = 0; k < 2; k++) {
+            ttt_board b;
+            int others[6], n = 0, line[3], c;
+            ttt_mark who = k == 0 ? TTT_X : TTT_O;
+            for (c = 0; c < 9 && n < 6; c++)
+                if (c != LINES[i][0] && c != LINES[i][1] && c != LINES[i][2])
+                    others[n++] = c;
+            ttt_board_init(&b);
+            if (who == TTT_O)   /* X wastes a move first so O is the one who completes */
+                ttt_board_play(&b, TTT_X, others[n - 1]);
+            for (j = 0; j < 3; j++) {
+                CHECK(ttt_board_outcome(&b) == TTT_ONGOING);
+                CHECK(ttt_board_play(&b, who, LINES[i][j]) == TTT_MOVE_OK);
+                if (j < 2)
+                    CHECK(ttt_board_play(&b, b.turn, others[j]) == TTT_MOVE_OK);
+            }
+            CHECK(ttt_board_outcome(&b) == (who == TTT_X ? TTT_X_WINS : TTT_O_WINS));
+            CHECK(ttt_board_winning_line(&b, line) == who);
+            CHECK(line[0] == LINES[i][0] && line[1] == LINES[i][1] && line[2] == LINES[i][2]);
+        }
+    }
+}
+
+static void test_draw(void)
+{
+    /* X O X / X O O / O X X */
+    static const int MOVES[9] = { 0, 1, 2, 4, 3, 5, 7, 6, 8 };
+    ttt_board b;
+    ttt_board_init(&b);
+    CHECK(play_all(&b, MOVES, 9) == TTT_MOVE_OK);
+    CHECK(ttt_board_outcome(&b) == TTT_DRAW);
+    CHECK(ttt_board_winning_line(&b, NULL) == TTT_EMPTY);
+    CHECK(ttt_board_play(&b, b.turn, 0) == TTT_MOVE_GAME_OVER);
+}
+
+static void test_illegal_moves(void)
+{
+    static const int WIN[5] = { 0, 3, 1, 4, 2 };   /* X takes the top row */
+    ttt_board b;
+    char s[TTT_BOARD_CELLS + 1];
+
+    ttt_board_init(&b);
+    CHECK(ttt_board_play(&b, TTT_O, 4) == TTT_MOVE_NOT_YOUR_TURN);
+    CHECK(ttt_board_play(&b, TTT_X, -1) == TTT_MOVE_BAD_CELL);
+    CHECK(ttt_board_play(&b, TTT_X, 9) == TTT_MOVE_BAD_CELL);
+    CHECK(ttt_board_play(&b, TTT_X, 4) == TTT_MOVE_OK);
+    CHECK(ttt_board_play(&b, TTT_O, 4) == TTT_MOVE_CELL_TAKEN);
+    CHECK(ttt_board_play(&b, TTT_X, 0) == TTT_MOVE_NOT_YOUR_TURN);
+    ttt_board_to_string(&b, s);
+    CHECK(strcmp(s, "....X....") == 0);   /* rejected moves change nothing */
+    CHECK(b.turn == TTT_O);
+
+    ttt_board_init(&b);
+    CHECK(play_all(&b, WIN, 5) == TTT_MOVE_OK);
+    CHECK(ttt_board_play(&b, TTT_O, 8) == TTT_MOVE_GAME_OVER);
+}
+
+static void test_board_wire_form(void)
+{
+    ttt_board b;
+    char s[TTT_BOARD_CELLS + 1];
+    CHECK(ttt_board_from_string(&b, "X.O..X...", 'O'));
+    CHECK(b.turn == TTT_O);
+    ttt_board_to_string(&b, s);
+    CHECK(strcmp(s, "X.O..X...") == 0);
+    CHECK(ttt_board_from_string(&b, "XXX.OO...", '-'));
+    CHECK(ttt_board_outcome(&b) == TTT_X_WINS);
+    CHECK(!ttt_board_from_string(&b, "X.O", 'X'));
+    CHECK(!ttt_board_from_string(&b, "X.Q......", 'X'));
+    CHECK(!ttt_board_from_string(&b, ".........", 'Z'));
+}
+
+/* ---- Round: board + clocks --------------------------------------------------- */
+
+static void test_round_clocks(void)
+{
+    ttt_round r;
+    ttt_round_start(&r, 7000, 1000);
+    CHECK(ttt_round_ms_left(&r, TTT_X, 3000) == 5000);   /* X's clock runs */
+    CHECK(ttt_round_ms_left(&r, TTT_O, 3000) == 7000);   /* O's doesn't */
+    CHECK(ttt_round_move(&r, TTT_X, 4, 3000) == TTT_MOVE_OK);
+    CHECK(r.x_ms == 5000);
+    CHECK(ttt_round_ms_left(&r, TTT_X, 9000) == 5000);   /* stopped after the move */
+    CHECK(ttt_round_ms_left(&r, TTT_O, 4500) == 5500);
+    CHECK(ttt_round_turn_char(&r) == 'O');
+    /* A rejected move costs nothing. */
+    CHECK(ttt_round_move(&r, TTT_X, 0, 4000) == TTT_MOVE_NOT_YOUR_TURN);
+    CHECK(ttt_round_move(&r, TTT_O, 4, 4000) == TTT_MOVE_CELL_TAKEN);
+    CHECK(ttt_round_ms_left(&r, TTT_O, 4000) == 6000);
+    CHECK(ttt_round_ms_until_timeout(&r, 4000) == 6000);
+}
+
+static void test_round_timeout(void)
+{
+    ttt_round r;
+
+    /* Nobody moves: the side to move flags on the tick. */
+    ttt_round_start(&r, 7000, 0);
+    CHECK(ttt_round_tick(&r, 6999) == 0);
+    CHECK(ttt_round_tick(&r, 7000) == 1);
+    CHECK(r.end == TTT_END_TIMEOUT);
+    CHECK(r.winner == TTT_O);
+    CHECK(ttt_round_turn_char(&r) == '-');
+    CHECK(ttt_round_ms_left(&r, TTT_X, 9000) == 0);
+    CHECK(ttt_round_tick(&r, 8000) == 0);   /* only ends once */
+
+    /* A legal move that arrives too late still loses on time. */
+    ttt_round_start(&r, 7000, 0);
+    CHECK(ttt_round_move(&r, TTT_X, 4, 1000) == TTT_MOVE_OK);
+    CHECK(ttt_round_move(&r, TTT_O, 0, 8001) == TTT_MOVE_GAME_OVER);
+    CHECK(r.end == TTT_END_TIMEOUT && r.winner == TTT_X);
+    CHECK(r.board.cells[0] == TTT_EMPTY);
+
+    /* Time is per round, not per move: it doesn't come back. */
+    ttt_round_start(&r, 7000, 0);
+    CHECK(ttt_round_move(&r, TTT_X, 0, 3000) == TTT_MOVE_OK);
+    CHECK(ttt_round_move(&r, TTT_O, 4, 3100) == TTT_MOVE_OK);
+    CHECK(ttt_round_move(&r, TTT_X, 1, 6000) == TTT_MOVE_OK);   /* X used 3000 + 2900 */
+    CHECK(ttt_round_move(&r, TTT_O, 2, 6100) == TTT_MOVE_OK);
+    CHECK(ttt_round_ms_left(&r, TTT_X, 6100) == 1100);
+    CHECK(ttt_round_tick(&r, 7199) == 0);
+    CHECK(ttt_round_tick(&r, 7200) == 1);
+    CHECK(r.winner == TTT_O);
+}
+
+static void test_round_endings(void)
+{
+    static const int WIN[5] = { 0, 3, 1, 4, 2 };
+    static const int DRAW[9] = { 0, 1, 2, 4, 3, 5, 7, 6, 8 };
+    ttt_round r;
+    int i;
+
+    ttt_round_start(&r, 7000, 0);
+    for (i = 0; i < 5; i++)
+        CHECK(ttt_round_move(&r, r.board.turn, WIN[i], 100 * (i + 1)) == TTT_MOVE_OK);
+    CHECK(r.end == TTT_END_LINE && r.winner == TTT_X);
+    CHECK(ttt_round_move(&r, TTT_O, 8, 700) == TTT_MOVE_GAME_OVER);
+
+    ttt_round_start(&r, 7000, 0);
+    for (i = 0; i < 9; i++)
+        CHECK(ttt_round_move(&r, r.board.turn, DRAW[i], 100 * (i + 1)) == TTT_MOVE_OK);
+    CHECK(r.end == TTT_END_FULL && r.winner == TTT_EMPTY);
+
+    ttt_round_start(&r, 7000, 0);
+    ttt_round_forfeit(&r, TTT_X, 500);
+    CHECK(r.end == TTT_END_FORFEIT && r.winner == TTT_O);
+}
+
+/* ---- Set: up to 5 rounds, first to 3 ------------------------------------------- */
+
+static void test_set(void)
+{
+    ttt_set s;
+
+    /* Early end at 3 wins. */
+    ttt_set_init(&s);
+    ttt_set_record(&s, 1);
+    ttt_set_record(&s, -1);
+    ttt_set_record(&s, 1);
+    CHECK(!ttt_set_over(&s));
+    ttt_set_record(&s, 1);
+    CHECK(ttt_set_over(&s));
+    CHECK(ttt_set_rounds_played(&s) == 4);
+    CHECK(ttt_set_leader(&s) == 1);
+    ttt_set_record(&s, -1);   /* ignored once over */
+    CHECK(s.wins_b == 1);
+
+    /* 3-0 ends after three rounds. */
+    ttt_set_init(&s);
+    ttt_set_record(&s, -1);
+    ttt_set_record(&s, -1);
+    ttt_set_record(&s, -1);
+    CHECK(ttt_set_over(&s) && ttt_set_rounds_played(&s) == 3 && ttt_set_leader(&s) == -1);
+
+    /* The 5-round cap: 1-1 with three draws is over, and level. */
+    ttt_set_init(&s);
+    ttt_set_record(&s, 1);
+    ttt_set_record(&s, 0);
+    ttt_set_record(&s, -1);
+    ttt_set_record(&s, 0);
+    CHECK(!ttt_set_over(&s));
+    ttt_set_record(&s, 0);
+    CHECK(ttt_set_over(&s));
+    CHECK(s.wins_a == 1 && s.wins_b == 1 && s.draws == 3);
+    CHECK(ttt_set_leader(&s) == 0);
+
+    /* 2-1 with two draws: over, a leads. */
+    ttt_set_init(&s);
+    ttt_set_record(&s, 1);
+    ttt_set_record(&s, 1);
+    ttt_set_record(&s, -1);
+    ttt_set_record(&s, 0);
+    ttt_set_record(&s, 0);
+    CHECK(ttt_set_over(&s) && ttt_set_leader(&s) == 1);
+}
+
+/* ---- Rating ------------------------------------------------------------------- */
+
+static void test_rating(void)
+{
+    int a = 1200, b = 1200;
+    double e = ttt_rating_expected(1200, 1200);
+    CHECK(e > 0.4999 && e < 0.5001);
+    e = ttt_rating_expected(1600, 1200);
+    CHECK(e > 0.909 && e < 0.910);   /* 400 points ahead: ~10 to 1 */
+
+    ttt_rating_update(&a, &b, TTT_SCORE_WIN);
+    CHECK(a == 1216 && b == 1184);
+    a = b = 1200;
+    ttt_rating_update(&a, &b, TTT_SCORE_DRAW);
+    CHECK(a == 1200 && b == 1200);
+    a = 1200, b = 1184;
+    ttt_rating_update(&a, &b, TTT_SCORE_LOSS);
+    CHECK(a + b == 2384);   /* points change hands, never appear */
+    CHECK(a < 1200 && b > 1184);
+    CHECK(ttt_rating_delta(1200, 1200, TTT_SCORE_LOSS) == -16);
+}
+
+/* ---- The local referee: the protocol, end to end ------------------------------ */
+
+static long long now_ms;
+
+/* Collects every reply into one string, one "code text" per line. */
+static const char *drain(local_server *s)
+{
+    static char buf[4096];
+    net_message m;
+    size_t n = 0;
+    buf[0] = '\0';
+    while (local_server_poll(s, &m, now_ms) == 1 && n < sizeof buf - 300)
+        n += (size_t)snprintf(buf + n, sizeof buf - n, "%d %s\n", m.code, m.text);
+    return buf;
+}
+
+static const char *send_line(local_server *s, const char *line)
+{
+    local_server_send(s, line, now_ms);
+    return drain(s);
+}
+
+/* Waits out the pairing delay; returns your side from 220 MATCH. */
+static char wait_for_match(local_server *s, int round)
+{
+    char side = '?', nick[32];
+    int rating, clock, r = 0;
+    const char *out;
+    now_ms += LOCAL_MATCH_DELAY_MS;
+    out = drain(s);
+    CHECK(sscanf(out, "220 MATCH %c %31s %d %d %d", &side, nick, &rating, &clock, &r) == 5);
+    CHECK(strcmp(nick, LOCAL_FOE_NICK) == 0 && clock == TTT_CLOCK_MS && r == round);
+    return side;
+}
+
+/* Plays a round where the given mark takes the top row. */
+static const char *play_win_for(local_server *s, char winner)
+{
+    /* X takes 0 1 2 (O plays 3 4). For O: X plays 8 4 6, no line, and O takes 0 1 2. */
+    static const int X_WINS[5] = { 0, 3, 1, 4, 2 };
+    static const int O_WINS[6] = { 8, 0, 4, 1, 6, 2 };
+    const int *m = winner == 'X' ? X_WINS : O_WINS;
+    int n = winner == 'X' ? 5 : 6, i;
+    const char *out = "";
+    char line[16];
+    for (i = 0; i < n; i++) {
+        now_ms += 100;
+        snprintf(line, sizeof line, "MOVE %d", m[i]);
+        out = send_line(s, line);
+    }
+    return out;
+}
+
+static void test_local_server(void)
+{
+    local_server *s = local_server_create(42);
+    const char *out;
+    char side, line[64];
+    int round, my_w = 0, my_l = 0;
+
+    now_ms = 0;
+    CHECK(strncmp(send_line(s, "JOIN"), "401 ", 4) == 0);
+    CHECK(strncmp(send_line(s, "LOGIN bad name"), "410 ", 4) == 0);
+    CHECK(strcmp(send_line(s, "LOGIN alice"), "200 WELCOME alice 1200 0 0 0 0 0\n") == 0);
+    CHECK(strcmp(send_line(s, "JOIN"), "210 QUEUED\n") == 0);
+    CHECK(strcmp(drain(s), "") == 0);   /* nobody yet */
+
+    side = wait_for_match(s, 1);
+    CHECK(strcmp(send_line(s, "STATS Rival"), "250 STATS Rival 1200 0 0 0 0 0\n") == 0);
+    CHECK(strncmp(send_line(s, "MOVE 4"), "403 ", 4) == 0);   /* not ready yet */
+    CHECK(strcmp(send_line(s, "READY"), "222 OPP_READY\n230 BOARD ......... X 5000 5000\n") == 0);
+
+    /* Moves go to whoever is to move; clocks only run for the mover. */
+    now_ms += 1500;
+    CHECK(strcmp(send_line(s, "MOVE 4"), "230 BOARD ....X.... O 3500 5000\n") == 0);
+    CHECK(strncmp(send_line(s, "MOVE 4"), "406 ", 4) == 0);
+    CHECK(strncmp(send_line(s, "MOVE 9"), "407 ", 4) == 0);
+    CHECK(strncmp(send_line(s, "MOVE x"), "407 ", 4) == 0);
+
+    /* O stalls for 5 s: loses on time. */
+    now_ms += 5000;
+    out = drain(s);
+    snprintf(line, sizeof line, "230 BOARD ....X.... - 3500 0\n240 RESULT %s TIMEOUT",
+             side == 'O' ? "LOSS" : "WIN");
+    CHECK(strncmp(out, line, strlen(line)) == 0);
+    if (side == 'O')
+        my_l++;
+    else
+        my_w++;
+    snprintf(line, sizeof line, "231 SET %d %d 0 0\n", my_w, my_l);
+    CHECK(strstr(out, line) != NULL);
+    CHECK(strstr(out, side == 'O' ? "1184 -16" : "1216 +16") != NULL);
+
+    /* Rematches: each one is a new coin flip and a new round number. */
+    for (round = 2; round <= TTT_SET_MAX_ROUNDS; round++) {
+        int over;
+        now_ms += 2000;
+        out = send_line(s, "REMATCH");
+        CHECK(strncmp(out, "223 OPP_REMATCH\n220 MATCH ", 26) == 0);
+        CHECK(sscanf(out, "223 OPP_REMATCH\n220 MATCH %c", &side) == 1);
+        snprintf(line, sizeof line, " %d\n", round);
+        CHECK(strstr(out, line) != NULL);
+        send_line(s, "READY");
+        /* Alternate who wins so the match can run the full distance. */
+        out = play_win_for(s, round % 2 ? side : (side == 'X' ? 'O' : 'X'));
+        if (round % 2)
+            my_w++;
+        else
+            my_l++;
+        CHECK(strstr(out, "LINE") != NULL);
+        over = my_w >= 3 || my_l >= 3 || round == TTT_SET_MAX_ROUNDS;
+        snprintf(line, sizeof line, "231 SET %d %d 0 %d\n", my_w, my_l, over);
+        CHECK(strstr(out, line) != NULL);
+        if (over)
+            break;
+    }
+    /* After the last round there's no rematch, only leaving. */
+    CHECK(strncmp(send_line(s, "REMATCH"), "403 ", 4) == 0);
+    CHECK(strcmp(send_line(s, "LEAVE"), "210 QUEUED\n") == 0);
+
+    /* A fresh match starts back at round 1 with a 0-0 score. */
+    side = wait_for_match(s, 1);
+    send_line(s, "READY");
+    out = play_win_for(s, side);
+    CHECK(strstr(out, "231 SET 1 0 0 0\n") != NULL);
+
+    /* No choice within the window: out to the lobby. */
+    now_ms += TTT_ROUND_END_MS + TTT_REMATCH_MS;
+    CHECK(strcmp(drain(s), "211 LEFT_QUEUE\n") == 0);
+
+    /* Stats survive (same nick, same program run). */
+    out = send_line(s, "STATS alice");
+    CHECK(strncmp(out, "250 STATS alice ", 16) == 0);
+    {
+        int r, w, l, d;
+        CHECK(sscanf(out, "250 STATS alice %d %d %d %d", &r, &w, &l, &d) == 4);
+        CHECK(w == my_w + 1 && l == my_l && d == 0);
+    }
+
+    /* Ready check that nobody answers: out to the lobby too. */
+    send_line(s, "JOIN");
+    wait_for_match(s, 1);
+    now_ms += TTT_READY_MS;
+    CHECK(strcmp(drain(s), "211 LEFT_QUEUE\n") == 0);
+
+    local_server_destroy(s);
+}
+
+static void test_local_server_draws(void)
+{
+    /* Five draws in a row: a level match that ends at the cap. */
+    static const int DRAW[9] = { 0, 1, 2, 4, 3, 5, 7, 6, 8 };
+    local_server *s = local_server_create(7);
+    const char *out = "";
+    char line[16];
+    int round, i;
+
+    now_ms = 0;
+    send_line(s, "LOGIN bob");
+    send_line(s, "JOIN");
+    wait_for_match(s, 1);
+    for (round = 1; round <= TTT_SET_MAX_ROUNDS; round++) {
+        if (round > 1)
+            send_line(s, "REMATCH");
+        send_line(s, "READY");
+        for (i = 0; i < 9; i++) {
+            now_ms += 50;
+            snprintf(line, sizeof line, "MOVE %d", DRAW[i]);
+            out = send_line(s, line);
+        }
+        CHECK(strstr(out, "240 RESULT DRAW FULL 1200 +0\n") != NULL);
+    }
+    CHECK(strstr(out, "231 SET 0 0 5 1\n") != NULL);
+    /* Nobody clicks after the last round: back in the queue anyway. */
+    now_ms += TTT_ROUND_END_MS + TTT_REMATCH_MS;
+    CHECK(strcmp(drain(s), "210 QUEUED\n") == 0);
+    local_server_destroy(s);
+}
 
 int main(void)
 {
     test_constants();
+    test_board_start();
+    test_every_win_line();
+    test_draw();
+    test_illegal_moves();
+    test_board_wire_form();
+    test_round_clocks();
+    test_round_timeout();
+    test_round_endings();
+    test_set();
+    test_rating();
+    test_local_server();
+    test_local_server_draws();
 
     if (failures) {
         fprintf(stderr, "%d check(s) failed\n", failures);
