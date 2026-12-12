@@ -1,7 +1,7 @@
 /*
  * queue.h - the "FINDING A FOE..." screen shown while matchmaking.
  *
- * Shows the player's name, their streak, wins and losses, and a LEAVE
+ * Shows the player's name, their streak, wins, draws and losses, and a LEAVE
  * button (Esc works too) that takes them back to the title.
  */
 #ifndef TTT_QUEUE_H

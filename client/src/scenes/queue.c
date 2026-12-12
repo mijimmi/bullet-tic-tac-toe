@@ -13,8 +13,8 @@
 #define NICK_Y    270.0f
 #define FADE_IN   0.30f
 
-static const Rectangle STATS = { 160, 320, 320, 104 };
-static const Rectangle LEAVE = { 216, 474, 208, 58 };
+static const Rectangle STATS = { 168, 322, 304, 84 };
+static const Rectangle LEAVE = { 216, 448, 208, 58 };
 
 /* ---- Pixel icons -------------------------------------------------------------
  * One character per pixel; see ui_icon. '#' is always the ink outline. */
@@ -97,6 +97,22 @@ static const char *const SKULL_ROWS[] = {
 static const Color SKULL_COLORS[] = { { 30, 22, 38, 255 }, { 214, 206, 255, 255 } };
 static const ui_icon SKULL = { SKULL_ROWS, 9, "#w", SKULL_COLORS };
 
+/* A shield split down the middle, knight's color and samurai's: even. */
+static const char *const SHIELD_ROWS[] = {
+    "##########",
+    "#llllcccc#",
+    "#llllcccc#",
+    "#llllcccc#",
+    "#llllcccc#",
+    ".#lllccc#.",
+    ".#lllccc#.",
+    "..#llcc#..",
+    "...#lc#...",
+    "....##....",
+};
+static const Color SHIELD_COLORS[] = { { 30, 22, 38, 255 }, { 150, 140, 255, 255 }, { 236, 104, 104, 255 } };
+static const ui_icon SHIELD = { SHIELD_ROWS, 10, "#lc", SHIELD_COLORS };
+
 /* A doorway with an arrow walking out of it. */
 static const char *const EXIT_ROWS[] = {
     "#######.....",
@@ -130,10 +146,10 @@ static void shadow_text(const char *s, float cx, float y, float size, Color c, f
     DrawTextEx(font, s, (Vector2){ x, y }, size, spacing, Fade(c, a));
 }
 
-#define ICON_PX 3.0f
+#define ICON_PX 2.0f
 
 /* Bottom of the icons: they share it so different heights line up. */
-#define ICON_BASE (STATS.y + 44.0f)
+#define ICON_BASE (STATS.y + 32.0f)
 
 static void stat(const ui_icon *icon, int value, int known, const char *label, Color c, float cx, float a)
 {
@@ -145,8 +161,8 @@ static void stat(const ui_icon *icon, int value, int known, const char *label, C
         snprintf(num, sizeof num, "%d", value);
     else
         snprintf(num, sizeof num, "-");
-    shadow_text(num, cx, STATS.y + 52.0f, 30.0f, c, a);
-    shadow_text(label, cx, STATS.y + 86.0f, 10.0f, (Color){ 200, 190, 230, 255 }, a);
+    shadow_text(num, cx, STATS.y + 38.0f, 20.0f, c, a);
+    shadow_text(label, cx, STATS.y + 64.0f, 10.0f, (Color){ 200, 190, 230, 255 }, a);
 }
 
 /* Embers drifting up off the flame: single pixels that rise, sway and fade. */
@@ -179,7 +195,7 @@ void queue_draw(const player_profile *p, float time)
     float w = MeasureTextEx(font, "FINDING A FOE...", 40.0f, 4.0f).x;
     float a = clamp01(time / FADE_IN);
     float x = floorf((SCREEN_W - w) / 2.0f);
-    float col = STATS.width / 3.0f;
+    float col = STATS.width / 4.0f;
 
     backdrop_draw(time);
 
@@ -191,11 +207,12 @@ void queue_draw(const player_profile *p, float time)
     /* ~9 frames a second, A B A C. */
     stat(&FLAME[(const int[]){ 0, 1, 0, 2 }[(int)(time * 9.0f) % 4]], p->streak, p->known, "STREAK", UI_GOLD,     STATS.x + col * 0.5f, a);
     embers(STATS.x + col * 0.5f, time, a);
-    stat(&CROWN, p->wins,   p->known, "WINS",   UI_LAVENDER, STATS.x + col * 1.5f, a);
-    stat(&SKULL, p->losses, p->known, "LOSSES", UI_CORAL,    STATS.x + col * 2.5f, a);
+    stat(&CROWN,  p->wins,   p->known, "WINS",   UI_LAVENDER, STATS.x + col * 1.5f, a);
+    stat(&SHIELD, p->draws,  p->known, "DRAWS",  UI_CREAM,    STATS.x + col * 2.5f, a);
+    stat(&SKULL,  p->losses, p->known, "LOSSES", UI_CORAL,    STATS.x + col * 3.5f, a);
     /* Thin dividers between the columns. */
-    DrawRectangle((int)(STATS.x + col), (int)STATS.y + 18, 2, (int)STATS.height - 36, Fade(WHITE, 0.10f * a));
-    DrawRectangle((int)(STATS.x + col * 2), (int)STATS.y + 18, 2, (int)STATS.height - 36, Fade(WHITE, 0.10f * a));
+    for (int i = 1; i < 4; i++)
+        DrawRectangle((int)(STATS.x + col * (float)i), (int)STATS.y + 14, 2, (int)STATS.height - 28, Fade(WHITE, 0.10f * a));
 
     ui_button(LEAVE, "LEAVE", font, 30.0f, &EXIT, (Color){ 118, 92, 182, 255 }, (Color){ 64, 42, 108, 255 }, a);
 }
