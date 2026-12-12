@@ -334,7 +334,12 @@ static void draw_card(Rectangle r, const char *tag, const char *nick, int rating
     ui_card(r, accent, 63.0f, time + r.x * 0.01f, a);
     /* YOU / FOE on a tab hanging off the top edge. */
     ui_tab((Rectangle){ r.x + 15.0f, r.y - 12.0f, 57.0f, 21.0f }, accent, tag, 12.0f, WHITE, a);
-    ui_shadow_text(nick, r.x + r.width / 2.0f, r.y + 18.0f, 27.0f, WHITE, a);
+    {   /* Long names drop to the small font, then get shortened, clear of the coin. */
+        char buf[32];
+        const char *shown;
+        float size = ui_fit_text(nick, r.width - 114.0f, 27.0f, buf, (int)sizeof buf, &shown);
+        ui_shadow_text(shown, r.x + r.width / 2.0f, r.y + 18.0f + (27.0f - size) / 2.0f, size, WHITE, a);
+    }
     /* The rating on a gold ribbon across the band's foot. */
     ui_ribbon(r.x + r.width / 2.0f, r.y + 51.0f, 126.0f, 21.0f, UI_GOLD,
               rating_known ? TextFormat("RATING %d", rating) : "RATING -", 10.0f, a);

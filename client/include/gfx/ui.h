@@ -48,6 +48,11 @@ void  ui_icons_unload(void);
 float     ui_snap(float v);              /* to the nearest grid line */
 Rectangle ui_snap_rect(Rectangle r);
 
+/* Fits text (a name) into max_w: returns size if it fits there, else the
+ * small tier's 15 if it fits that, else 15 with the text shortened and
+ * ending in '.', written to out (n bytes). *text is set to s or out. */
+float ui_fit_text(const char *s, float max_w, float size, char *out, int n, const char **text);
+
 /* ---- Cards ----
  * ui_card: a framed card with a colored header band band_h tall (diagonal
  * stripes drifting, a shine sweeping across now and then), a hard ink

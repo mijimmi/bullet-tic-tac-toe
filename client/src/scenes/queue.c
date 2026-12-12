@@ -62,7 +62,12 @@ void queue_draw(const player_profile *p, float time)
 
     ui_draw_text(font, TextFormat("FINDING A FOE%s", dots), (Vector2){ x - 3.0f, TITLE_Y + 3.0f }, 40.0f, 4.0f, UI_INK);
     ui_draw_text(font, TextFormat("FINDING A FOE%s", dots), (Vector2){ x, TITLE_Y }, 40.0f, 4.0f, UI_CREAM);
-    ui_shadow_text(p->nick, SCREEN_W / 2.0f, NICK_Y, 30.0f, WHITE, 1.0f);
+    {
+        char buf[32];
+        const char *shown;
+        float size = ui_fit_text(p->nick, 300.0f, 30.0f, buf, (int)sizeof buf, &shown);
+        ui_shadow_text(shown, SCREEN_W / 2.0f, NICK_Y + (30.0f - size) / 2.0f, size, WHITE, 1.0f);
+    }
 
     ui_panel(STATS, a);
     stats_draw(p, STATS, time, a);

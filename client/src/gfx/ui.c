@@ -652,3 +652,30 @@ void ui_well(Rectangle r, Color strip, float a)
     if (strip.a)
         DrawRectangleRec((Rectangle){ r.x + UI_PX, r.y + UI_PX, r.width - 2.0f * UI_PX, 2.0f * UI_PX }, fade(strip, a));
 }
+
+float ui_fit_text(const char *s, float max_w, float size, char *out, int n, const char **text)
+{
+    int len;
+    *text = s;
+    if (ui_measure_text(ui_font(), s, size, size / 10.0f).x <= max_w)
+        return size;
+    if (ui_measure_text(ui_font(), s, 15.0f, 1.5f).x <= max_w)
+        return 15.0f;
+    len = (int)strlen(s);
+    if (len > n - 2)
+        len = n - 2;
+    for (; len > 1; len--) {
+        memcpy(out, s, (size_t)len);
+        out[len] = '.';
+        out[len + 1] = '\0';
+        if (ui_measure_text(ui_font(), out, 15.0f, 1.5f).x <= max_w)
+            break;
+    }
+    if (len <= 1) {
+        out[0] = s[0];
+        out[1] = '.';
+        out[2] = '\0';
+    }
+    *text = out;
+    return 15.0f;
+}
