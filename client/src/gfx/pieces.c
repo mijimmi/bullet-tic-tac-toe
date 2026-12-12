@@ -1,6 +1,7 @@
 #include "gfx/pieces.h"
 
 #include <math.h>
+#include <stdlib.h>
 
 #include "gfx/ui.h"
 
@@ -11,6 +12,7 @@
 #define MARK_MARGIN 0.16f /* empty space around a mark, as a share of its cell */
 
 static Texture2D board_tex, x_tex, o_tex; /* id 0 = no file: draw the placeholder */
+static Texture2D board_px;                /* the placeholder board, built on first use */
 
 static Color fade(Color c, float a)
 {
@@ -41,6 +43,9 @@ void pieces_unload(void)
 {
     if (board_tex.id)
         UnloadTexture(board_tex);
+    if (board_px.id)
+        UnloadTexture(board_px);
+    board_px.id = 0;
     if (x_tex.id)
         UnloadTexture(x_tex);
     if (o_tex.id)
@@ -63,29 +68,141 @@ static void draw_texture_in(Texture2D t, Rectangle r, float alpha)
                    fade(WHITE, alpha));
 }
 
+/* ---- Placeholder board: a pixel-art tatami ---------------------------------------
+ * Nine square tatami (the Ryukyu kind, weave turned on alternate squares)
+ * in a lacquered wooden frame with gold corner fittings. The dark cloth
+ * edging (heri) between the mats is the grid. Built once into a small
+ * texture and drawn with hard pixels, about 3 canvas pixels each. */
+
+#define BOARD_PX 114            /* texture size; 38 per cell, so the edging sits on the cell lines */
+#define FRAME_PX 5
+
+static const Color B_INK = {20, 12, 24, 255};
+static const Color WOOD_HI = {116, 60, 70, 255}, WOOD = {76, 34, 46, 255}, WOOD_DK = {54, 22, 34, 255};
+static const Color WOOD_SH = {36, 15, 25, 255};
+static const Color B_GOLD = {226, 170, 70, 255}, B_GOLD_HI = {255, 230, 150, 255}, B_GOLD_SH = {146, 92, 32, 255};
+static const Color STRAW_HI = {98, 96, 66, 255}, STRAW = {78, 77, 52, 255}, STRAW_DK = {54, 53, 36, 255};
+static const Color HERI_HI = {74, 54, 104, 255}, HERI = {42, 27, 64, 255}, HERI_DK = {24, 14, 40, 255};
+static const Color HERI_GOLD = {156, 120, 62, 255};
+
+static unsigned hash2(int x, int y)
+{
+    unsigned h = (unsigned)x * 374761393u + (unsigned)y * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return h ^ (h >> 16);
+}
+
+static Color shade(Color c, int d)
+{
+    int v[3] = {c.r + d, c.g + d, c.b + d}, i;
+    for (i = 0; i < 3; i++)
+        v[i] = v[i] < 0 ? 0 : (v[i] > 255 ? 255 : v[i]);
+    return (Color){(unsigned char)v[0], (unsigned char)v[1], (unsigned char)v[2], c.a};
+}
+
+static int min4(int a, int b, int c, int d)
+{
+    int m = a < b ? a : b;
+    m = m < c ? m : c;
+    return m < d ? m : d;
+}
+
+/* The straw of one mat at (x, y). */
+static Color straw_at(int x, int y)
+{
+    const int C = BOARD_PX / 3;
+    int cx = x / C > 2 ? 2 : x / C, cy = y / C > 2 ? 2 : y / C;
+    int across = (cx + cy) % 2 == 0;            /* which way this mat's weave runs */
+    int u = across ? x : y, v = across ? y : x; /* u along the reeds, v across them */
+    int lx = x - cx * C, ly = y - cy * C;
+    int edge = min4(lx, ly, C - 1 - lx, C - 1 - ly);
+    unsigned n = hash2(x, y) & 31;
+    Color c = v % 2 == 0 ? STRAW_HI : STRAW;    /* a lit reed, then its shadow */
+
+    if ((v / 2) % 2)
+        c = shade(c, -7);
+    if (u % 7 == (v / 2 % 2 ? 3 : 0) && v % 2 == 1)
+        c = STRAW_DK;                            /* the binding threads, staggered */
+    if (n == 0)
+        c = shade(c, 10);
+    else if (n == 1)
+        c = shade(c, -10);
+    if (edge < 4)
+        c = shade(c, -(4 - edge) * 5);           /* each mat sinks a little at its edges */
+    return shade(c, 8 - (x + y) * 18 / (2 * BOARD_PX)); /* moonlight from the top left */
+}
+
+static void make_board_px(void)
+{
+    const int N = BOARD_PX, F = FRAME_PX, C = BOARD_PX / 3;
+    Image img = GenImageColor(N, N, BLANK);
+    int x, y, k;
+
+    for (y = 0; y < N; y++)
+        for (x = 0; x < N; x++) {
+            int d = min4(x, y, N - 1 - x, N - 1 - y);
+            Color c;
+            if (d >= F) {
+                /* The mats, with the edging: a band inside the frame, and the grid. */
+                int t = -1;
+                for (k = 1; k < 3; k++) {
+                    if (abs(x - k * C) <= 1)
+                        t = x - k * C + 1;
+                    if (abs(y - k * C) <= 1)
+                        t = t >= 0 ? (t < y - k * C + 1 ? t : y - k * C + 1) : y - k * C + 1;
+                }
+                if (d < F + 2)
+                    t = d - F == 0 ? 2 : 1;
+                if (t >= 0) {
+                    int along = abs(x - C) <= 1 || abs(x - 2 * C) <= 1 ? y : x;
+                    c = t == 0 ? HERI_HI : (t == 1 ? HERI : HERI_DK);
+                    if (t == 1 && along % 4 == 1 && d >= F + 2)
+                        c = HERI_GOLD;               /* the edging's woven pattern */
+                } else {
+                    c = straw_at(x, y);
+                }
+            } else {
+                /* The frame: lacquered wood, lit on the top and left. */
+                int lit = d == y || d == x;
+                int len = (d == y || d == N - 1 - y) ? x : y;
+                if (d == 0)
+                    c = B_INK;
+                else if (d == 1)
+                    c = lit ? WOOD_HI : WOOD_SH;
+                else if (d == F - 1)
+                    c = B_INK;
+                else
+                    c = (hash2(len / 6 + d * 31, d) & 3) == 0 ? WOOD_DK : WOOD;
+                /* Gold fittings over each corner. */
+                {
+                    int mx = x < N - 1 - x ? x : N - 1 - x, my = y < N - 1 - y ? y : N - 1 - y;
+                    if (d > 0 && ((mx < 11 && my < F) || (my < 11 && mx < F))) {
+                        c = d == 1 ? (lit ? B_GOLD_HI : B_GOLD_SH) : (d == F - 1 ? B_GOLD_SH : B_GOLD);
+                        if (mx == 2 && my == 2)
+                            c = B_GOLD_HI;             /* the rivet */
+                        if ((mx == 10 && my < F) || (my == 10 && mx < F))
+                            c = B_GOLD_SH;
+                    }
+                }
+            }
+            ImageDrawPixel(&img, x, y, c);
+        }
+    board_px = LoadTextureFromImage(img);
+    SetTextureFilter(board_px, TEXTURE_FILTER_POINT);
+    UnloadImage(img);
+}
+
 void pieces_draw_board(Rectangle r, float alpha)
 {
-    float cw = r.width / 3.0f, ch = r.height / 3.0f, w = 6.0f;
-    int i;
-
     if (board_tex.id) {
         draw_texture_in(board_tex, r, alpha);
         return;
     }
-    /* Placeholder: a dark panel with four cream grid bars, ink shadows down-left. */
-    ui_panel(r, alpha);
-    for (i = 1; i < 3; i++) {
-        float x = floorf(r.x + cw * (float)i - w / 2.0f),
-              y = floorf(r.y + ch * (float)i - w / 2.0f);
-        DrawRectangleRec((Rectangle){x - 3, r.y + 14 + 3, w, r.height - 28}, fade(UI_INK, alpha));
-        DrawRectangleRec((Rectangle){r.x + 14 - 3, y + 3, r.width - 28, w}, fade(UI_INK, alpha));
-    }
-    for (i = 1; i < 3; i++) {
-        float x = floorf(r.x + cw * (float)i - w / 2.0f),
-              y = floorf(r.y + ch * (float)i - w / 2.0f);
-        DrawRectangleRec((Rectangle){x, r.y + 14, w, r.height - 28}, fade(UI_CREAM, alpha * 0.85f));
-        DrawRectangleRec((Rectangle){r.x + 14, y, r.width - 28, w}, fade(UI_CREAM, alpha * 0.85f));
-    }
+    if (board_px.id == 0)
+        make_board_px();
+    DrawRectangleRec((Rectangle){r.x - 6, r.y + 6, r.width, r.height}, fade(UI_INK, alpha * 0.85f));
+    DrawTexturePro(board_px, (Rectangle){0, 0, BOARD_PX, BOARD_PX}, r, (Vector2){0, 0}, 0.0f,
+                   fade(WHITE, alpha));
 }
 
 /* ---- Placeholder marks ----------------------------------------------------------

@@ -18,13 +18,10 @@
 
 /* ---- Layout (640 x 720 canvas) ------------------------------------------------ */
 
-#define HEADER_Y 14.0f
 static const Rectangle BOARD = {150, 140, 340, 340};
 #define TURN_Y 494.0f
 /* The two players' HUDs, fighting-game style in the bottom corners. */
-static const Rectangle YOU_HUD = {10, 580, 236, 124};
-static const Rectangle FOE_HUD = {394, 580, 236, 124};
-#define HINT_Y 44.0f
+#define HINT_Y 62.0f
 
 static const Rectangle PANEL = {100, 145, 440, 330};
 
@@ -75,7 +72,26 @@ static RenderTexture2D board_pic;
 
 /* The HUDs' art, on a chunky pixel grid (text goes on top, crisp). */
 #define HUD_PIX 3.0f
-static const Rectangle HUD_BAND = {0, 573, 640, 144}; /* the canvas strip the HUD layer covers */
+/* The HUDs sit in the canvas's bottom corners, or, in a wide window (full
+ * screen), out toward the window's corners, up to HUD_SPREAD further. */
+#define HUD_SPREAD 150.0f
+static float hud_spread(void)
+{
+    float out = -backdrop_view().x; /* how much window there is left of the canvas */
+    return floorf(fminf(fmaxf(out, 0.0f), HUD_SPREAD) / HUD_PIX) * HUD_PIX;
+}
+static Rectangle you_hud(void) { return (Rectangle){10 - hud_spread(), 580, 236, 124}; }
+static Rectangle foe_hud(void) { return (Rectangle){394 + hud_spread(), 580, 236, 124}; }
+#define YOU_HUD you_hud()
+#define FOE_HUD foe_hud()
+/* The strip the HUD layer covers: the window's width, the canvas's bottom. */
+static Rectangle hud_band(void)
+{
+    Rectangle v = backdrop_view();
+    float x = floorf(v.x / HUD_PIX) * HUD_PIX;
+    return (Rectangle){x, 552, ceilf((v.x + v.width - x) / HUD_PIX) * HUD_PIX, 165};
+}
+#define HUD_BAND hud_band()
 static fx_layer hud_layer;
 
 /* A side's time left right now, in seconds. Only the side to move runs. */
@@ -325,13 +341,95 @@ static void px_mark(char side, int x, int y, Color body, Color light, Color deep
             }
 }
 
+/* ---- Round lights: one per round needed to take the match, over each HUD,
+ * filling from the inner end like a fighting game's round counter. */
+
+#define PIP 7     /* a light's size, in HUD pixels */
+#define PIP_GAP 3
+
+static const char *const PX_PIP[PIP] = {"..###..", ".#####.", "#######", "#######", "#######", ".#####.", "..###.."};
+
+/* Top-left of light i (0 = innermost), in HUD pixels. */
+static void pip_at(hud_geo h, int i, int *x, int *y)
+{
+    *x = hx(h, HW - 4 - PIP - i * (PIP + PIP_GAP), PIP);
+    *y = h.y - PIP - 2;
+}
+
+/* How bright the newest light flares: it pops on just after the round is won. */
+static float pip_flare(const game_scene *g, char side, int i, int won)
+{
+    float k;
+    if (!g->over || g->winner != side || i != won - 1)
+        return 0.0f;
+    k = g->time - g->over_time - 0.55f;
+    return k < 0.0f ? -1.0f : fx_clamp01(1.0f - k / 0.6f); /* -1: not lit yet */
+}
+
+static void hud_pips(const game_scene *g, hud_geo h, char side, int won)
+{
+    static const Color RIM_ON = {150, 86, 18, 255}, BODY_ON = {255, 196, 80, 255}, HOT = {255, 244, 200, 255};
+    static const Color RIM_OFF = {30, 22, 38, 255}, BODY_OFF = {44, 34, 66, 255}, SHINE_OFF = {70, 58, 100, 255};
+    int i, x, y, a, b;
+
+    for (i = 0; i < TTT_SET_WINS_NEEDED; i++) {
+        float flare = pip_flare(g, side, i, won);
+        int lit = i < won && flare >= 0.0f;
+        pip_at(h, i, &x, &y);
+        for (b = 0; b < PIP; b++) /* shadow */
+            for (a = 0; a < PIP; a++)
+                if (PX_PIP[b][a] == '#')
+                    px_rect(x + a - 1, y + b + 1, 1, 1, UI_INK);
+        for (b = 0; b < PIP; b++)
+            for (a = 0; a < PIP; a++) {
+                int rim, core, shine;
+                Color c;
+                if (PX_PIP[b][a] != '#')
+                    continue;
+                rim = a == 0 || b == 0 || a == PIP - 1 || b == PIP - 1 || PX_PIP[b - 1][a] != '#' ||
+                      PX_PIP[b + 1][a] != '#' || PX_PIP[b][a - 1] != '#' || PX_PIP[b][a + 1] != '#';
+                core = a >= 2 && a <= 4 && b >= 2 && b <= 4;
+                shine = (a == 2 && b == 1) || (a == 1 && b == 2);
+                if (lit) {
+                    c = rim ? RIM_ON : (core || shine ? HOT : BODY_ON);
+                    if (flare > 0.0f)
+                        c = fx_mix(c, WHITE, flare);
+                } else {
+                    c = rim ? RIM_OFF : (shine ? SHINE_OFF : BODY_OFF);
+                }
+                px_rect(x + a, y + b, 1, 1, c);
+            }
+    }
+}
+
+/* Soft light round the lit ones, over the pixels. */
+static void hud_pip_glow(const game_scene *g, Rectangle r, int dir, char side, int won)
+{
+    hud_geo h = hud_at(r, dir);
+    int i, x, y;
+    BeginBlendMode(BLEND_ADDITIVE);
+    for (i = 0; i < won && i < TTT_SET_WINS_NEEDED; i++) {
+        float flare = pip_flare(g, side, i, won), pulse = 0.85f + 0.15f * sinf(g->time * 4.0f + (float)i);
+        Vector2 c;
+        if (flare < 0.0f)
+            continue;
+        pip_at(h, i, &x, &y);
+        c = (Vector2){cvx((float)x + PIP / 2.0f), cvy((float)y + PIP / 2.0f)};
+        DrawCircleGradient((int)c.x, (int)c.y, 20.0f + 40.0f * flare, fade((Color){255, 180, 60, 255}, 0.35f * pulse + 0.5f * flare),
+                           fade((Color){255, 180, 60, 255}, 0.0f));
+    }
+    EndBlendMode();
+}
+
 /* One HUD's art: the slab, the side badge, the name plate and the clock bar. */
-static void hud_art(const game_scene *g, Rectangle r, int dir, char side)
+static void hud_art(const game_scene *g, Rectangle r, int dir, char side, int won)
 {
     hud_geo h = hud_at(r, dir);
     int active = !g->over && g->turn == side && g->time >= GET_READY;
     int flagged = g->over && strcmp(g->reason, "TIMEOUT") == 0 && g->winner == other(side);
     float left = time_left(g, side), frac = left / (TTT_CLOCK_MS / 1000.0f);
+
+    hud_pips(g, h, side, won);
     int low = left < LOW_TIME && (active || flagged);
     int blink = low && (fmodf(g->time, 0.5f) < 0.25f || flagged);
     int on = active && fmodf(g->time, 0.6f) < 0.3f; /* the active HUD's edge flickers bright */
@@ -451,6 +549,77 @@ static void hud_text(const game_scene *g, Rectangle r, int dir, const char *tag,
                    pcx, cvy((float)h.y + 16.0f) + 2.0f, 10.0f, UI_GOLD, 1.0f);
     ui_shadow_text(TextFormat("%.2f", left), cvx((float)hx(h, 3, HW - 12) + (HW - 12) / 2.0f), cvy((float)h.y + 21.0f),
                    30.0f, tcol, 1.0f);
+}
+
+/* ---- The round banner --------------------------------------------------------------
+ * A plaque hanging from a thin strip along the top of the window: flat
+ * top joined to the strip, a gold rim down its sides, chamfered bottom
+ * corners, the round in it. The deciding round says FINAL ROUND, in coral.
+ * Drawn in 3-pixel blocks. */
+
+#define BP 3.0f /* banner pixel */
+
+static void bp_rect(float x0, float y0, int x, int y, int w, int h, Color c)
+{
+    if (w > 0 && h > 0)
+        DrawRectangle((int)(x0 + (float)x * BP), (int)(y0 + (float)y * BP), (int)((float)w * BP), (int)((float)h * BP), c);
+}
+
+/* The plaque's shape shrunk by s pixels, rows 0..rows-1 below y0, plus
+ * everything above y0 up to top (so it always meets the window's edge). */
+static void bp_plaque(float x0, float y0, float top, int w, int rows, int cham, int s, Color c)
+{
+    int j;
+    if (y0 > top)
+        DrawRectangle((int)(x0 + (float)s * BP), (int)top, (int)((float)(w - 2 * s) * BP), (int)(y0 - top), c);
+    for (j = 0; j < rows - s; j++) {
+        int in = j + s - (rows - 1 - cham);
+        if (in < 0)
+            in = 0;
+        bp_rect(x0, y0, in + s, j, w - 2 * (in + s), 1, c);
+    }
+}
+
+static void draw_round_banner(const game_scene *g)
+{
+    int final = g->round >= TTT_SET_MAX_ROUNDS ||
+                (g->wins == TTT_SET_WINS_NEEDED - 1 && g->losses == TTT_SET_WINS_NEEDED - 1);
+    const char *text = final ? "FINAL ROUND" : TextFormat("ROUND %d", g->round);
+    Color rim = final ? UI_CORAL : UI_GOLD;
+    Color rim_hi = final ? (Color){255, 196, 180, 255} : (Color){255, 236, 168, 255};
+    Color rim_sh = final ? (Color){150, 50, 60, 255} : (Color){150, 96, 30, 255};
+    Rectangle v = backdrop_view();
+    float size = 30.0f, tw = MeasureTextEx(GetFontDefault(), text, size, size / 10.0f).x;
+    int rows = 17, cham = 5, w = (int)ceilf(tw / BP) + 14, strip = 4;
+    float drop = -60.0f * (1.0f - ease_out_cubic(g->time / 0.35f)); /* lowers in as the round starts */
+    float x0 = floorf((SCREEN_W - (float)w * BP) / 2.0f / BP) * BP, y0 = floorf(drop / BP) * BP;
+    int i;
+
+    /* The strip across the top of the window, lit along its lower edge. */
+    DrawRectangle((int)v.x, (int)v.y, (int)v.width + 1, (int)(-v.y + strip * BP), (Color){14, 9, 26, 225});
+    DrawRectangle((int)v.x, (int)(strip * BP), (int)v.width + 1, (int)BP, fade(rim, 0.55f));
+    DrawRectangle((int)v.x, (int)((strip + 1) * BP), (int)v.width + 1, (int)BP, fade(UI_INK, 0.8f));
+
+    /* The plaque: shadow, rim, then its dark face. */
+    bp_plaque(x0 - BP, y0 + BP, v.y, w, rows, cham, 0, UI_INK);
+    bp_plaque(x0, y0 + BP, v.y, w, rows, cham, 0, rim_sh);
+    bp_plaque(x0, y0, v.y, w, rows, cham, 0, rim);
+    bp_plaque(x0, y0, v.y, w, rows, cham, 1, rim_hi);
+    bp_plaque(x0, y0, v.y, w, rows, cham, 2, (Color){20, 12, 34, 255});
+    bp_plaque(x0, y0, v.y, w, rows, cham, 3, (Color){30, 20, 48, 255});
+    /* Where it joins the strip: little gold shoulders on each side. */
+    for (i = 0; i < 3; i++) { /* a stepped fillet under the strip, against each side */
+        bp_rect(x0, 0.0f, -(3 - i), strip + 1 + i, 3 - i, 1, i == 0 ? rim : rim_sh);
+        bp_rect(x0, 0.0f, w, strip + 1 + i, 3 - i, 1, i == 0 ? rim : rim_sh);
+    }
+    /* A row of stitches near the bottom, and a stud in each chamfer. */
+    for (i = cham + 4; i < w - cham - 4; i += 3)
+        bp_rect(x0, y0, i, rows - 4, 1, 1, fade(rim, 0.5f));
+    bp_rect(x0, y0, 3, rows - 4, 1, 1, rim_hi);
+    bp_rect(x0, y0, w - 4, rows - 4, 1, 1, rim_hi);
+
+    ui_shadow_text(text, SCREEN_W / 2.0f, y0 + (float)(rows - 2) * BP / 2.0f - size / 2.0f + 2.0f, size,
+                   final ? UI_CORAL : UI_GOLD, 1.0f);
 }
 
 /* The opening moment: the board shows, the clocks wait, a countdown says when. */
@@ -636,9 +805,10 @@ void game_draw(const game_scene *g, const player_profile *you, const player_prof
 
     backdrop_draw(g->time);
 
-    ui_shadow_text(TextFormat("ROUND %d", g->round), SCREEN_W / 2.0f, HEADER_Y, 20.0f, UI_GOLD,
-                   1.0f);
+    draw_round_banner(g);
     fx_layer_draw(&hud_layer);
+    hud_pip_glow(g, YOU_HUD, 1, g->you_side, g->wins);
+    hud_pip_glow(g, FOE_HUD, -1, foe_side, g->losses);
     hud_text(g, YOU_HUD, 1, "YOU", you, g->you_side);
     hud_text(g, FOE_HUD, -1, "FOE", foe, foe_side);
 
@@ -705,8 +875,8 @@ void game_prerender(const game_scene *g)
 
     /* The HUDs' pixel art. */
     fx_layer_begin(&hud_layer, HUD_BAND, HUD_PIX, 1);
-    hud_art(g, YOU_HUD, 1, g->you_side);
-    hud_art(g, FOE_HUD, -1, other(g->you_side));
+    hud_art(g, YOU_HUD, 1, g->you_side, g->wins);
+    hud_art(g, FOE_HUD, -1, other(g->you_side), g->losses);
     fx_layer_end(&hud_layer);
 }
 
