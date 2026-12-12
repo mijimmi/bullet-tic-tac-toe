@@ -38,4 +38,12 @@ ttt_outcome     ttt_board_outcome(const ttt_board *b);
 /* Writes the 9-char form used on the wire, e.g. "X.O..X...", plus '\0'. */
 void            ttt_board_to_string(const ttt_board *b, char out[TTT_BOARD_CELLS + 1]);
 
+/* Reads the wire form back: 9 chars of X, O or '.', and whose turn it is
+ * ('X', 'O', or '-' once the round is over). Returns 0 if it doesn't parse. */
+int             ttt_board_from_string(ttt_board *b, const char *cells, char turn);
+
+/* If someone has three in a row, writes the three cells (in order along
+ * the line) to out and returns the mark that owns it; else TTT_EMPTY. */
+ttt_mark        ttt_board_winning_line(const ttt_board *b, int out[3]);
+
 #endif /* TTT_BOARD_H */

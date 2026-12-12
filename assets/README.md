@@ -19,3 +19,15 @@ Texture2D board = LoadTexture("assets/sprites/board.png");
 **Size:** the window is 640×720. Draw at 1× for that size, or at 2× and scale down. Keep each file under a few MB.
 
 **Credits:** anything not made by us gets a line in `assets/CREDITS.md` (name, author, license, link).
+
+## Board and marks (placeholders until these exist)
+
+The game screen draws the board and the X / O marks from these files if they're there, and from plain shapes if not. Drop them in and rebuild; no code changes. All the loading is in `client/src/gfx/pieces.c`.
+
+| File | What | Size |
+|---|---|---|
+| `sprites/board.png` | the empty 3×3 grid, square | 360×360 (or 720×720 at 2×); stretched to fill the board area (340×340 on screen) |
+| `sprites/mark_x.png` | one X, transparent background, square | 100×100 (or 200×200 at 2×); drawn centered in its cell with a 16% margin |
+| `sprites/mark_o.png` | one O, likewise | same as `mark_x.png` |
+
+The side colors the placeholders use (X red, O blue, to match the backdrop) are `pieces_side_color()` in the same file.

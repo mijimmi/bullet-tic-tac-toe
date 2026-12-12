@@ -71,15 +71,17 @@ static Rectangle auto_box(void)
 int match_found_start(match_found *m, const char *text)
 {
     char word[16], side, nick[TTT_MAX_NICK + 1];
-    int rating, i;
+    int rating, clock_ms, round = 1, i;
     float total = 0.0f, roll, at;
 
-    if (sscanf(text, "%15s %c %16s %d", word, &side, nick, &rating) != 4 ||
+    /* The round number on the end is optional: without it, it's round 1. */
+    if (sscanf(text, "%15s %c %16s %d %d %d", word, &side, nick, &rating, &clock_ms, &round) < 4 ||
         strcmp(word, "MATCH") != 0 || (side != 'X' && side != 'O'))
         return 0;
 
     memset(m, 0, sizeof *m);
     m->side = side;
+    m->round = round < 1 ? 1 : round;
     strncpy(m->foe_nick, nick, TTT_MAX_NICK);
     m->foe_rating = rating;
 
@@ -372,7 +374,7 @@ void match_found_draw(const match_found *m, const player_profile *you, const pla
     {
         float e = ease_out_cubic(t / 0.35f);
         float size = 44.0f + 34.0f * (1.0f - e);
-        ui_shadow_text("MATCH FOUND!", SCREEN_W / 2.0f, BANNER_Y - (size - 44.0f) / 2.0f, size, UI_GOLD, e);
+        ui_shadow_text(m->round > 1 ? TextFormat("ROUND %d", m->round) : "MATCH FOUND!", SCREEN_W / 2.0f, BANNER_Y - (size - 44.0f) / 2.0f, size, UI_GOLD, e);
     }
 
     /* Cards slide in from their sides. */
