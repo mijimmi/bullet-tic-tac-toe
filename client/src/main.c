@@ -327,6 +327,9 @@ int main(int argc, char **argv)
 
         /* Your side owns the backdrop from the coin flip into the game. */
         backdrop_set_takeover(current == SCENE_MATCH || current == SCENE_GAME ? match_found_takeover(&mf) : 0.0f);
+        /* No giant X / O or clock behind the queue and match-found panels. */
+        backdrop_set_emblems(current != SCENE_QUEUE && current != SCENE_MATCH);
+        backdrop_set_clock(current != SCENE_QUEUE && current != SCENE_MATCH);
 
         /* 3. Draw it. */
         BeginDrawing();

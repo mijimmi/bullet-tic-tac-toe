@@ -35,6 +35,7 @@ static const side_palette SAMURAI = {
 static Rectangle view = { 0, 0, SCREEN_W, SCREEN_H };
 static float takeover;   /* -1..1, see backdrop_set_takeover */
 static float push;       /* the same, in canvas px the seam has moved */
+static int   emblems = 1, clock_on = 1;
 
 /* The seam where it would be with no takeover. */
 static float rest_seam_x(float y) { return SEAM_TOP + (SEAM_BOTTOM - SEAM_TOP) * y / SCREEN_H; }
@@ -71,6 +72,9 @@ void backdrop_set_takeover(float amount)
 }
 
 float backdrop_takeover(void) { return takeover; }
+
+void backdrop_set_emblems(int on) { emblems = on; }
+void backdrop_set_clock(int on) { clock_on = on; }
 
 /* ---- Helpers --------------------------------------------------------------- */
 
@@ -338,14 +342,17 @@ void backdrop_draw(float time)
     /* Knight side with its pattern, then the samurai side on top: it covers
      * anything of the knight's that spilled over the seam. */
     draw_half(&KNIGHT, -1.0f, energy);
-    draw_knight_emblem(time, energy);
+    if (emblems)
+        draw_knight_emblem(time, energy);
     draw_screentone(0, time, energy);
     draw_half(&SAMURAI, 1.0f, energy);
-    draw_samurai_emblem(time, energy);
+    if (emblems)
+        draw_samurai_emblem(time, energy);
     draw_screentone(1, time, energy);
 
     draw_speed_lines(time, energy);
-    draw_clock(time);
+    if (clock_on)
+        draw_clock(time);
     draw_vignette();
     if (calm > 0.001f)
         lightning_draw();

@@ -34,6 +34,11 @@ float backdrop_seam_x(float y);
 void  backdrop_set_takeover(float amount);
 float backdrop_takeover(void);
 
+/* Show or hide the giant X and O emblems, and the clock face (both on by
+ * default), for screens busy enough without them. They stay set until changed. */
+void backdrop_set_emblems(int on);
+void backdrop_set_clock(int on);
+
 /* time: seconds since the scene started (drives every animation). */
 void backdrop_draw(float time);
 
