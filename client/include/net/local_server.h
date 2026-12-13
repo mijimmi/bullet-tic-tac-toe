@@ -14,6 +14,8 @@
  *   - one READY or REMATCH counts for both players (the foe's 222 / 223
  *     comes straight back);
  *   - MOVE plays for whichever side is to move.
+ * local_server_set_foe makes the foe slower, or leave, or drop, instead
+ * (to try the waiting and disconnect screens).
  * Stats are kept per nickname for as long as the program runs.
  *
  * Plain C, no raylib, no sockets. The caller passes the time in (ms), so
@@ -28,6 +30,17 @@
 #define LOCAL_MATCH_DELAY_MS 2500   /* JOIN -> "found" a foe */
 
 typedef struct local_server local_server;
+
+/* How the foe behaves. */
+typedef enum {
+    LOCAL_FOE_INSTANT = 0, /* accepts a rematch the moment you do */
+    LOCAL_FOE_SLOW,        /* accepts a rematch LOCAL_FOE_THINK_MS into the choice */
+    LOCAL_FOE_LEAVES,      /* picks LEAVE MATCH LOCAL_FOE_THINK_MS into the choice */
+    LOCAL_FOE_DROPS        /* disconnects LOCAL_FOE_THINK_MS into a round: you win by FORFEIT */
+} local_foe;
+#define LOCAL_FOE_THINK_MS 3000
+
+void local_server_set_foe(local_server *s, local_foe mode);
 
 /* seed picks the coin flips (0 is fine). */
 local_server *local_server_create(unsigned seed);

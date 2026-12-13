@@ -23,7 +23,7 @@ static const Rectangle BOARD = {150, 141, 342, 342}; /* 114 game pixels a side, 
 /* The two players' HUDs, fighting-game style in the bottom corners. */
 #define HINT_Y 62.0f
 
-static const Rectangle PANEL = {100, 145, 440, 330};
+static const Rectangle PANEL = {100, 138, 440, 348};
 
 /* Running out of time: the clock bar flashes, then shatters this long after. */
 #define SHATTER_AT 0.12f
@@ -180,13 +180,13 @@ static float since_panel(const game_scene *g)
  * alone once the match is over. */
 static Rectangle rematch_button(void)
 {
-    return (Rectangle){PANEL.x + 24, PANEL.y + 206, 186, 54};
+    return (Rectangle){PANEL.x + 24, PANEL.y + 222, 186, 54};
 }
 static Rectangle leave_button(const game_scene *g)
 {
     if (g->set_over)
-        return (Rectangle){PANEL.x + (PANEL.width - 220) / 2.0f, PANEL.y + 206, 220, 54};
-    return (Rectangle){PANEL.x + PANEL.width - 24 - 186, PANEL.y + 206, 186, 54};
+        return (Rectangle){PANEL.x + (PANEL.width - 220) / 2.0f, PANEL.y + 222, 220, 54};
+    return (Rectangle){PANEL.x + PANEL.width - 24 - 186, PANEL.y + 222, 186, 54};
 }
 
 /* ---- Lifecycle ----------------------------------------------------------------- */
@@ -999,7 +999,29 @@ static void draw_winner(const game_scene *g, const player_profile *you, const pl
         float x = ui_snap(cx - w / 2.0f);
         float tw = w - icon - gap;
         draw_mini_mark(g->winner, (Vector2){x, ui_snap(y + size / 2.0f - icon / 2.0f)}, a);
-        ui_shadow_text(text, x + icon + gap + tw / 2.0f, y, size, pieces_side_color(g->winner), a);
+        ui_shadow_text(text, x + icon + gap + tw / 2.0f, y, size, WHITE, a);   /* the band is their color already */
+    }
+}
+
+/* One line under the buttons once someone has said yes to a rematch
+ * (both have to): who we're waiting on, or that the foe is in. */
+static void draw_rematch_status(const game_scene *g, const player_profile *foe, float cx, float y, float a)
+{
+    int you_in = g->chose == GAME_REMATCH, foe_in = g->foe_rematch;
+    const char *name = foe->nick[0] ? foe->nick : "YOUR FOE", *shown;
+    char buf[32];
+    Color c;
+
+    if (!you_in && !foe_in)
+        return;
+    ui_fit_text(name, 150.0f, 12.0f, buf, (int)sizeof buf, &shown);
+    if (you_in && foe_in) {
+        ui_shadow_text("BOTH IN!", cx, y, 12.0f, UI_GOLD, a);
+    } else if (you_in) {
+        ui_shadow_text(TextFormat("WAITING FOR %s%s", shown, dots(g->time)), cx, y, 12.0f, UI_CREAM, a);
+    } else {
+        c = ColorLerp(UI_GOLD, WHITE, 0.5f + 0.5f * sinf(g->time * 8.0f));
+        ui_shadow_text(TextFormat("%s WANTS A REMATCH!", shown), cx, y, 12.0f, c, a);
     }
 }
 
@@ -1012,7 +1034,7 @@ static void draw_round_panel(const game_scene *g, const player_profile *you, con
     float cx = p.x + p.width / 2.0f;
     float left = TTT_REMATCH_MS / 1000.0f - s, k = clamp01(left / (TTT_REMATCH_MS / 1000.0f));
 
-    if (s < 0.0f)
+    if (s < 0.0f || g->hide_panel)
         return;
     /* Dim the board behind it. */
     DrawRectangleRec(backdrop_view(), fade((Color){8, 4, 18, 255}, 0.55f * a));
@@ -1028,27 +1050,32 @@ static void draw_round_panel(const game_scene *g, const player_profile *you, con
 
     /* The round: who took it, and how. */
     if (g->winner)
-        draw_winner(g, you, foe, cx, p.y + 21.0f, p.width - 48.0f, a);
+        draw_winner(g, you, foe, cx, p.y + 18.0f, p.width - 48.0f, a);
     else
-        ui_shadow_text("NOBODY WINS", cx, p.y + 21.0f, 30.0f, UI_CREAM, a);
-    ui_shadow_text(reason_text(g), cx, p.y + 72.0f, 14.0f, UI_CREAM, a);
+        ui_shadow_text("NOBODY WINS", cx, p.y + 18.0f, 30.0f, WHITE, a);
+    ui_shadow_text(reason_text(g), cx, p.y + 81.0f, 14.0f, (Color){200, 190, 230, 255}, a);
 
-    /* This match so far, from your side. */
-    ui_shadow_text(g->set_over ? "FINAL SCORE" : "THIS MATCH", cx, p.y + 96.0f, 14.0f,
-                   (Color){200, 190, 230, 255}, a);
-    draw_score_tile((Rectangle){cx - 183.0f, p.y + 117.0f, 111.0f, 75.0f}, g->wins, "WINS", UI_GOLD, g->gained == 0, s, a);
-    draw_score_tile((Rectangle){cx - 54.0f, p.y + 117.0f, 108.0f, 75.0f}, g->losses, "LOSSES", UI_CORAL, g->gained == 1, s, a);
-    draw_score_tile((Rectangle){cx + 72.0f, p.y + 117.0f, 111.0f, 75.0f}, g->draws, "DRAWS", UI_CREAM, g->gained == 2, s, a);
+    /* The match so far, from your side; the tiles say what they count. */
+    if (g->set_over)
+        ui_shadow_text("FINAL SCORE", cx, p.y + 100.0f, 12.0f, UI_GOLD, a);
+    draw_score_tile((Rectangle){cx - 183.0f, p.y + 120.0f, 111.0f, 75.0f}, g->wins, "WINS", UI_GOLD, g->gained == 0, s, a);
+    draw_score_tile((Rectangle){cx - 54.0f, p.y + 120.0f, 108.0f, 75.0f}, g->losses, "LOSSES", UI_CORAL, g->gained == 1, s, a);
+    draw_score_tile((Rectangle){cx + 72.0f, p.y + 120.0f, 111.0f, 75.0f}, g->draws, "DRAWS", UI_CREAM, g->gained == 2, s, a);
 
     if (!g->set_over) {
         Rectangle b = rematch_button();
         b.y += slide;
-        if (g->chose == GAME_REMATCH)
-            ui_button(b, TextFormat("WAITING%s", dots(g->time)), font, 15.0f, NULL,
-                      (Color){58, 120, 84, 255}, (Color){30, 74, 50, 255}, a);
-        else
-            ui_button(b, "REMATCH", font, 15.0f, NULL, (Color){92, 200, 124, 255},
-                      (Color){36, 120, 70, 255}, a);
+        if (g->chose == GAME_REMATCH) {
+            ui_button(b, "ACCEPTED", font, 15.0f, NULL, (Color){58, 120, 84, 255}, (Color){30, 74, 50, 255}, a);
+        } else {
+            if (g->foe_rematch) {   /* they're in: the button calls for you */
+                float pulse = 0.5f + 0.5f * sinf(g->time * 8.0f);
+                Rectangle o = ui_snap_rect(b);
+                DrawRectangleLinesEx((Rectangle){o.x - 2 * UI_PX, o.y - 2 * UI_PX, o.width + 4 * UI_PX, o.height + 4 * UI_PX},
+                                     UI_PX, fade(UI_GOLD, a * (0.4f + 0.6f * pulse)));
+            }
+            ui_button(b, "REMATCH", font, 15.0f, NULL, (Color){92, 200, 124, 255}, (Color){36, 120, 70, 255}, a);
+        }
     }
     {
         Rectangle b = leave_button(g);
@@ -1059,16 +1086,14 @@ static void draw_round_panel(const game_scene *g, const player_profile *you, con
 
     /* Time left to choose. */
     {
-        Rectangle bar = ui_snap_rect((Rectangle){cx - 99.0f, p.y + 285.0f, 198.0f, 9.0f});
+        Rectangle bar = ui_snap_rect((Rectangle){p.x + 24.0f, p.y + 294.0f, p.width - 48.0f, 6.0f});
         DrawRectangleRec((Rectangle){bar.x - UI_PX, bar.y + UI_PX, bar.width, bar.height}, fade(UI_INK, a));
         DrawRectangleRec(bar, fade((Color){30, 24, 50, 230}, a));
         DrawRectangleRec((Rectangle){bar.x, bar.y, ui_snap(bar.width * k), bar.height},
                          fade(left < 3.0f ? UI_CORAL : UI_GOLD, a));
     }
-    if (!g->set_over && !g->both_sides && (g->foe_rematch || g->chose == GAME_REMATCH))
-        ui_shadow_text(g->foe_rematch ? "YOUR FOE WANTS A REMATCH"
-                                      : TextFormat("WAITING FOR YOUR FOE%s", dots(g->time)),
-                       cx, p.y + 302.0f, 14.0f, UI_CREAM, a);
+    if (!g->set_over)
+        draw_rematch_status(g, foe, cx, p.y + 312.0f, a);
 }
 
 void game_draw(const game_scene *g, const player_profile *you, const player_profile *foe)

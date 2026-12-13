@@ -606,14 +606,16 @@ void ui_card(Rectangle r, Color accent, float band_h, float time, float a)
 void ui_tab(Rectangle r, Color fill, const char *text, float size, Color text_color, float a)
 {
     r = ui_snap_rect(r);
-    notched((Rectangle){ r.x - 2.0f * UI_PX, r.y + UI_PX, r.width + 2.0f * UI_PX, r.height + 2.0f * UI_PX }, fade(UI_INK, a));
     notched((Rectangle){ r.x - UI_PX, r.y - UI_PX, r.width + 2.0f * UI_PX, r.height + 2.0f * UI_PX }, fade(UI_INK, a));
     notched(r, fade(fill, a));
     DrawRectangleRec((Rectangle){ r.x + UI_PX, r.y, r.width - 2.0f * UI_PX, UI_PX }, fade(lighten(fill, 0.4f), a));
     DrawRectangleRec((Rectangle){ r.x + UI_PX, r.y + r.height - UI_PX, r.width - 2.0f * UI_PX, UI_PX },
                      fade(ColorLerp(fill, UI_INK, 0.35f), a));
-    if (text)
-        ui_shadow_text(text, r.x + r.width / 2.0f, r.y + (r.height - size) / 2.0f, size, text_color, a);
+    if (text) {   /* flat on the plate: no drop shadow */
+        Vector2 m = ui_measure_text(ui_font(), text, size, size / 10.0f);
+        ui_draw_text(ui_font(), text, (Vector2){ ui_snap(r.x + (r.width - m.x) / 2.0f), r.y + (r.height - size) / 2.0f },
+                     size, size / 10.0f, fade(text_color, a));
+    }
 }
 
 void ui_ribbon(float cx, float y, float w, float h, Color fill, const char *text, float size, float a)

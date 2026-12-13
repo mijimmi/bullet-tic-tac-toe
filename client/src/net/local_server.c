@@ -33,6 +33,10 @@ struct local_server {
     ttt_round round;
     ttt_set set; /* a = you, b = the foe */
 
+    local_foe foe_mode;
+    long long foe_at;          /* when the foe acts (0: nothing planned) */
+    int you_rematch, foe_rematch;
+
     net_message out[MAX_OUT];
     int out_head, out_n;
 };
@@ -190,6 +194,16 @@ static void end_round(local_server *s, long long now_ms)
 
     s->state = TTT_STATE_ROUND_OVER;
     s->deadline = now_ms + TTT_ROUND_END_MS + TTT_REMATCH_MS;
+    s->foe_at = s->foe_mode == LOCAL_FOE_SLOW || s->foe_mode == LOCAL_FOE_LEAVES
+                    ? now_ms + TTT_ROUND_END_MS + LOCAL_FOE_THINK_MS
+                    : 0;
+    s->you_rematch = s->foe_rematch = 0;
+}
+
+static void start_rematch(local_server *s, long long now_ms)
+{
+    s->round_no++;
+    send_match(s, now_ms);
 }
 
 /* ---- Public ---------------------------------------------------------------- */
@@ -204,6 +218,12 @@ local_server *local_server_create(unsigned seed)
     s->rng = seed ? seed : 0x7417u;
     s->foe = get_or_create(s, LOCAL_FOE_NICK);
     return s;
+}
+
+void local_server_set_foe(local_server *s, local_foe mode)
+{
+    if (s)
+        s->foe_mode = mode;
 }
 
 void local_server_destroy(local_server *s)
@@ -279,6 +299,7 @@ void local_server_send(local_server *s, const char *line, long long now_ms)
         /* A moment to get ready: X's clock starts TTT_GET_READY_MS from now. */
         ttt_round_start(&s->round, TTT_CLOCK_MS, now_ms + TTT_GET_READY_MS);
         s->state = TTT_STATE_IN_GAME;
+        s->foe_at = s->foe_mode == LOCAL_FOE_DROPS ? now_ms + TTT_GET_READY_MS + LOCAL_FOE_THINK_MS : 0;
         send_board(s, now_ms);
         break;
 
@@ -315,9 +336,14 @@ void local_server_send(local_server *s, const char *line, long long now_ms)
             reply(s, TTT_ERR_WRONG_STATE, "WRONG_STATE");
             break;
         }
+        if (s->foe_mode == LOCAL_FOE_SLOW || s->foe_mode == LOCAL_FOE_LEAVES) {
+            s->you_rematch = 1;   /* the foe answers in its own time */
+            if (s->foe_rematch)
+                start_rematch(s, now_ms);
+            break;
+        }
         reply(s, TTT_EV_OPP_REMATCH, "OPP_REMATCH"); /* the foe agrees: it's you */
-        s->round_no++;
-        send_match(s, now_ms);
+        start_rematch(s, now_ms);
         break;
 
     case TTT_CMD_STATS: {
@@ -354,13 +380,35 @@ static void tick(local_server *s, long long now_ms)
         }
         break;
     case TTT_STATE_IN_GAME:
-        if (ttt_round_tick(&s->round, now_ms))
+        if (s->foe_at && now_ms >= s->foe_at) {
+            /* The foe dropped: you win by FORFEIT and the match ends. */
+            s->foe_at = 0;
+            ttt_round_forfeit(&s->round, (ttt_mark)(s->you_side == 'X' ? 'O' : 'X'), now_ms);
             end_round(s, now_ms);
+            s->foe_at = 0;
+            requeue(s, now_ms);
+        } else if (ttt_round_tick(&s->round, now_ms)) {
+            end_round(s, now_ms);
+        }
         break;
     case TTT_STATE_ROUND_OVER:
+        if (s->foe_at && now_ms >= s->foe_at) {
+            s->foe_at = 0;
+            if (s->foe_mode == LOCAL_FOE_LEAVES) {
+                requeue(s, now_ms);   /* the foe picked LEAVE MATCH: both back in line */
+                break;
+            }
+            if (!ttt_set_over(&s->set)) {
+                s->foe_rematch = 1;
+                reply(s, TTT_EV_OPP_REMATCH, "OPP_REMATCH");
+                if (s->you_rematch)
+                    start_rematch(s, now_ms);
+                break;
+            }
+        }
         if (now_ms >= s->deadline) {
-            if (ttt_set_over(&s->set)) {
-                requeue(s, now_ms); /* last round: back to the queue anyway */
+            if (ttt_set_over(&s->set) || s->you_rematch) {
+                requeue(s, now_ms); /* last round, or you asked and the foe didn't answer */
             } else {
                 s->state = TTT_STATE_LOBBY; /* didn't choose: out, to the title */
                 reply(s, TTT_OK_LEFT_QUEUE, "LEFT_QUEUE");

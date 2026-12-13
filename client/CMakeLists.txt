@@ -22,6 +22,7 @@ add_executable(ttt_client
     src/scenes/queue.c        # "finding a foe": your stats, LEAVE
     src/scenes/match_found.c  # "match found" / "round N": both players, X/O coin flip, READY
     src/scenes/game.c         # the board: clocks, moves, round result, REMATCH / LEAVE MATCH
+    src/scenes/alert.c        # "disconnected" / "left the match" over any screen
     src/gfx/backdrop.c        # code-drawn background shared by all scenes
     src/gfx/lightning.c       # the strike down the versus seam
     src/gfx/fx.c              # pixel-effect helpers (layers, inking, random)

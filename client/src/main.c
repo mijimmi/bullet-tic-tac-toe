@@ -24,6 +24,12 @@
  *                           finds a made-up foe after 2.5 s and you get
  *                           X (or O); the foe readies up ~3.4 s in
  *   TTT_AUTOREADY=1         start with the AUTO-READY box ticked
+ *   TTT_LOCAL_FOE=slow|leave|drop
+ *                           with --local: the foe takes 3 s to accept a
+ *                           rematch, leaves 3 s into the rematch choice, or
+ *                           disconnects 3 s into each round (see
+ *                           local_server_set_foe)
+ *   TTT_DROP_AT=secs        pretend the connection drops at that time
  */
 #include <math.h>
 #include <stdio.h>
@@ -48,6 +54,7 @@
 #include "net/profile.h"
 #include "scenes/queue.h"
 #include "protocol.h"
+#include "scenes/alert.h"
 #include "scenes/title.h"
 
 /* One screen at a time. Each scene gets an update + draw function. */
@@ -139,6 +146,12 @@ int main(int argc, char **argv)
     const char *filter_env = getenv("TTT_FILTER");
     const char *autoplay = getenv("TTT_AUTOPLAY");
     const char *autoready_env = getenv("TTT_AUTOREADY");
+    const char *local_foe_env = getenv("TTT_LOCAL_FOE");
+    float drop_at = getenv("TTT_DROP_AT") ? (float)atof(getenv("TTT_DROP_AT")) : 0.0f;
+    alert_scene alert;            /* "disconnected" / "left", over the scene */
+    net_message held;             /* a MATCH that came while the alert was just up */
+    int has_held = 0;
+    local_foe foe_mode = LOCAL_FOE_INSTANT;
 
     if (snap_env) {
         const char *p = snap_env;
@@ -157,7 +170,7 @@ int main(int argc, char **argv)
             if (strcmp(argv[i], "--export-sprites") == 0 && i + 1 < argc) {
                 int ok = pieces_export(argv[i + 1]) && ui_export_icons(argv[i + 1]) &&
                          stats_export_icons(argv[i + 1]) && queue_export_icons(argv[i + 1]) &&
-                         game_export_icons(argv[i + 1]);
+                         game_export_icons(argv[i + 1]) && alert_export_icons(argv[i + 1]);
                 printf("%s sprites to %s\n", ok ? "wrote" : "couldn't write", argv[i + 1]);
                 return ok ? 0 : 1;
             }
@@ -187,6 +200,13 @@ int main(int argc, char **argv)
     profile_reset(&foe, "");
     memset(&mf, 0, sizeof mf);
     memset(&game, 0, sizeof game);
+    memset(&alert, 0, sizeof alert);
+    if (local_foe_env)
+        foe_mode = strcmp(local_foe_env, "slow") == 0    ? LOCAL_FOE_SLOW
+                   : strcmp(local_foe_env, "leave") == 0 ? LOCAL_FOE_LEAVES
+                   : strcmp(local_foe_env, "drop") == 0  ? LOCAL_FOE_DROPS
+                                                         : LOCAL_FOE_INSTANT;
+    local_server_set_foe(local, foe_mode);
     if (autoready_env && autoready_env[0] == '1')
         auto_ready = 1;
 
@@ -208,8 +228,8 @@ int main(int argc, char **argv)
         /* 1. Network: drain everything that arrived this frame. With no
          * server, TTT_AUTOPLAY makes up the messages a match would bring. */
         {
-            net_message fake[2];
-            int fake_n = 0, fake_i = 0;
+            net_message fake[3];
+            int fake_n = 0, fake_i = 0, dropped = 0;
 
             if (autoplay && !local && !(net && net_client_is_connected(net))) {
                 if (current == SCENE_QUEUE && scene_time >= 2.5f && scene_time - dt < 2.5f) {
@@ -230,18 +250,44 @@ int main(int argc, char **argv)
                 }
             }
 
+            /* A new match that arrived as the alert went up, once it's been read. */
+            if (has_held && (alert.kind == ALERT_NONE || alert.time >= 2.0f)) {
+                fake[fake_n++] = held;
+                has_held = 0;
+            }
+            if (drop_at > 0.0f && run_time >= drop_at) {   /* TTT_DROP_AT */
+                drop_at = 0.0f;
+                dropped = 1;
+            }
+
             for (;;) {
-                if (fake_i < fake_n)
+                if (fake_i < fake_n) {
                     msg = fake[fake_i++];
-                else if (local ? local_server_poll(local, &msg, (long long)(GetTime() * 1000.0)) != 1
-                               : !(net && net_client_poll(net, &msg) == 1))
-                    break;
+                } else if (local) {
+                    if (dropped || local_server_poll(local, &msg, (long long)(GetTime() * 1000.0)) != 1)
+                        break;
+                } else {
+                    int got = net ? net_client_poll(net, &msg) : 0;
+                    if (got == -1)
+                        dropped = 1;
+                    if (got != 1)
+                        break;
+                }
                 profile_apply(&profile, &msg);   /* WELCOME, STATS, RESULT carry our numbers */
 
                 switch (msg.code) {
                 case TTT_EV_MATCH:
+                    /* Just after a foe left: let the alert be read first. */
+                    if (alert.kind != ALERT_NONE && alert.kind != ALERT_YOU_DROPPED && alert.time < 2.0f) {
+                        held = msg;
+                        has_held = 1;
+                        break;
+                    }
                     /* From the queue: a new match. From the board: a rematch (ROUND N). */
-                    if ((current == SCENE_QUEUE || current == SCENE_GAME) && match_found_start(&mf, msg.text)) {
+                    if ((current == SCENE_QUEUE || current == SCENE_GAME ||
+                         (alert.kind != ALERT_NONE && alert.kind != ALERT_YOU_DROPPED)) &&
+                        match_found_start(&mf, msg.text)) {
+                        alert.kind = ALERT_NONE;
                         if (strcmp(foe.nick, mf.foe_nick) != 0)
                             profile_reset(&foe, mf.foe_nick);
                         foe.rating = mf.foe_rating;
@@ -283,7 +329,29 @@ int main(int argc, char **argv)
                     break;
                 case TTT_OK_QUEUED:
                     /* The foe didn't ready up, the match ended, or someone left
-                     * it: back in line. */
+                     * it: back in line. If it was the foe's doing, say so. */
+                    if (alert.kind != ALERT_NONE)
+                        break;
+                    if (current == SCENE_GAME && game.chose != GAME_LEAVE) {
+                        float since = game.over ? game.time - game.over_time : 0.0f;
+                        int timed_out = since >= (TTT_ROUND_END_MS + TTT_REMATCH_MS) / 1000.0f - 0.3f;
+                        alert_kind k = ALERT_NONE;
+                        if (game.over && strcmp(game.reason, "FORFEIT") == 0 && game.winner == game.you_side)
+                            k = ALERT_FOE_DROPPED;   /* mid-round: they dropped */
+                        else if (game.over && !game.set_over && !timed_out)
+                            k = ALERT_FOE_LEFT;      /* LEAVE MATCH, or a drop, during the choice */
+                        else if (game.over && !game.set_over && game.chose == GAME_REMATCH)
+                            k = ALERT_FOE_DECLINED;  /* you asked, they let it run out */
+                        if (k != ALERT_NONE) {
+                            alert_open(&alert, k, foe.nick);
+                            alert_set_score(&alert, game.wins, game.losses, game.draws);
+                            break;
+                        }
+                    }
+                    if (current == SCENE_MATCH && mf.you_ready && !mf.foe_ready) {
+                        alert_open(&alert, ALERT_FOE_NO_SHOW, mf.foe_nick);
+                        break;
+                    }
                     if (current == SCENE_MATCH || current == SCENE_GAME) {
                         if (current == SCENE_GAME)
                             whiteout = 0.6f;
@@ -303,9 +371,45 @@ int main(int argc, char **argv)
                     break;
                 }
             }
+
+            /* We lost the server. Out there it counts as leaving (a forfeit
+             * mid-round); here, say so and start over from the title. */
+            if (dropped) {
+                if (current == SCENE_QUEUE || current == SCENE_MATCH || current == SCENE_GAME) {
+                    alert_open(&alert, ALERT_YOU_DROPPED, NULL);
+                    alert.mid_round = current == SCENE_GAME && !game.over;
+                }
+                if (local) {   /* a fresh referee, like a fresh connection */
+                    local_server_destroy(local);
+                    local = local_server_create((unsigned)time(NULL));
+                    local_server_set_foe(local, foe_mode);
+                } else {
+                    net_client_destroy(net);
+                    net = net_client_create();
+                    /* TODO(networking): reconnect here like at startup. */
+                }
+                logged_in_as[0] = '\0';
+                has_held = 0;
+            }
         }
 
-        /* 2. Update the current scene. */
+        /* 2. Update the current scene, or the alert over it. */
+        if (alert.kind != ALERT_NONE) {
+            alert_action act = alert_update(&alert, dt);
+            if (act == ALERT_FIND_FOE) {   /* the server queued us already */
+                alert.kind = ALERT_NONE;
+                current = SCENE_QUEUE;
+                scene_time = 0.0f;
+                whiteout = 0.6f;
+            } else if (act == ALERT_TITLE) {
+                if (alert.kind != ALERT_YOU_DROPPED)
+                    send_line(net, local, "LEAVE");   /* out of the queue */
+                alert.kind = ALERT_NONE;
+                has_held = 0;
+                current = SCENE_LOGIN;
+                whiteout = 0.6f;
+            }
+        } else
         switch (current) {
         case SCENE_INTRO:
             if (intro_update(dt)) {
@@ -446,12 +550,14 @@ int main(int argc, char **argv)
             match_found_draw(&mf, &profile, &foe, auto_ready);
             break;
         case SCENE_GAME:
+            game.hide_panel = alert.kind != ALERT_NONE;
             game_draw(&game, &profile, &foe);
             break;
         case SCENE_RESULT:
             /* TODO(client) */
             break;
         }
+        alert_draw(&alert);
 
         if (whiteout > 0.0f)
             DrawRectangleRec(backdrop_view(), Fade(WHITE, whiteout));
