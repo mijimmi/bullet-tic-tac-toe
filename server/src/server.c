@@ -24,6 +24,7 @@
 #include "net.h"
 #include "players.h"
 #include "protocol.h"
+#include "rating.h"
 
 /* ---- Clients ---------------------------------------------------------------- */
 
@@ -102,9 +103,11 @@ static void remove_client(int id)
     client *c = &clients[id];
     char junk[512];
 
-    /* Step 3+: take them out of the queue; mid-round, the opponent wins by
-     * FORFEIT. */
-    server_log("client %d disconnected", id);
+    /* Leaving while queued: nobody should get paired with a ghost.
+     * Later steps: MATCHED / IN_GAME / ROUND_OVER (forfeit, re-queue the foe). */
+    if (c->state == TTT_STATE_WAITING)
+        matchmaker_remove(id);
+    server_log("client %d disconnected%s%s", id, c->nick[0] ? ": " : "", c->nick);
 
     /* Closing a socket that still has unread bytes makes the OS send a reset
      * instead of a normal goodbye, and a reset can make the client throw away
@@ -123,12 +126,160 @@ static void remove_client(int id)
 
 /* ---- Lines ------------------------------------------------------------------ */
 
-/* One complete line from a client, without the "\n" (or "\r\n").
- * Step 3 replaces the echo with the real command dispatch. */
+/* ---- Commands --------------------------------------------------------------- */
+
+static void send_error(int id, ttt_status code, const char *keyword)
+{
+    send_line(id, "%d %s", (int)code, keyword);
+}
+
+/* The connection (other than id) logged in as nick, or -1. */
+static int find_by_nick(const char *nick, int except_id)
+{
+    int i;
+    for (i = 0; i < TTT_MAX_CLIENTS; i++)
+        if (i != except_id && clients[i].sock != TTT_INVALID_SOCKET &&
+            clients[i].state != TTT_STATE_CONNECTED && strcmp(clients[i].nick, nick) == 0)
+            return i;
+    return -1;
+}
+
+/* This player's stats. players.c (the stats track) may not hand any out yet:
+ * then everyone looks like a new player, so the rest still works. */
+static player_stats stats_of(const char *nick)
+{
+    player_stats fresh;
+    player_stats *p = players_get_or_create(nick);
+    if (p)
+        return *p;
+    memset(&fresh, 0, sizeof fresh);
+    strncpy(fresh.nick, nick, TTT_MAX_NICK);
+    fresh.rating = TTT_RATING_START;
+    return fresh;
+}
+
+/* Check 1, syntax: does the command have the argument it needs (and none it
+ * doesn't)? STATS may go either way. */
+static int arg_ok(ttt_command cmd, const char *arg)
+{
+    switch (cmd) {
+    case TTT_CMD_LOGIN:
+    case TTT_CMD_MOVE:
+        return arg[0] != '\0';
+    case TTT_CMD_STATS:
+        return 1;
+    default:
+        return arg[0] == '\0';
+    }
+}
+
+/* Check 3, state: is cmd allowed in this state? (The table in PROTOCOL.md.) */
+static int allowed_in_state(ttt_command cmd, ttt_conn_state st)
+{
+    switch (cmd) {
+    case TTT_CMD_LOGIN:   return st == TTT_STATE_CONNECTED;
+    case TTT_CMD_JOIN:    return st == TTT_STATE_LOBBY;
+    case TTT_CMD_LEAVE:   return st == TTT_STATE_WAITING || st == TTT_STATE_ROUND_OVER;
+    case TTT_CMD_READY:   return st == TTT_STATE_MATCHED;
+    case TTT_CMD_REMATCH: return st == TTT_STATE_ROUND_OVER;
+    case TTT_CMD_MOVE:    return st == TTT_STATE_IN_GAME;
+    case TTT_CMD_STATS:   /* any state once logged in (check 2 did that) */
+    case TTT_CMD_PING:
+    case TTT_CMD_QUIT:    return 1;
+    default:              return 0;
+    }
+}
+
+static void cmd_login(int id, const char *nick)
+{
+    client *c = &clients[id];
+    player_stats st;
+
+    if (!ttt_nick_is_valid(nick)) {
+        send_error(id, TTT_ERR_BAD_NICK, "BAD_NICK");
+        return;
+    }
+    if (find_by_nick(nick, id) >= 0) {
+        send_error(id, TTT_ERR_NICK_TAKEN, "NICK_TAKEN");
+        return;
+    }
+    strcpy(c->nick, nick);   /* fits: ttt_nick_is_valid checked the length */
+    c->state = TTT_STATE_LOBBY;
+    st = stats_of(nick);
+    send_line(id, "%d WELCOME %s %d %d %d %d %d %d", (int)TTT_OK_WELCOME, st.nick, st.rating,
+              st.wins, st.losses, st.draws, st.streak, st.best_streak);
+}
+
+static void cmd_join(int id)
+{
+    clients[id].state = TTT_STATE_WAITING;
+    matchmaker_enqueue(id, stats_of(clients[id].nick).rating, ttt_now_ms());
+    send_line(id, "%d QUEUED", (int)TTT_OK_QUEUED);
+}
+
+static void cmd_leave(int id)
+{
+    client *c = &clients[id];
+    if (c->state == TTT_STATE_WAITING) {
+        matchmaker_remove(id);
+        c->state = TTT_STATE_LOBBY;
+        send_line(id, "%d LEFT_QUEUE", (int)TTT_OK_LEFT_QUEUE);
+        return;
+    }
+    /* ROUND_OVER: "leave match" ends it, both back in the queue (later step). */
+    send_error(id, TTT_ERR_SERVER, "SERVER_ERROR not implemented yet");
+}
+
+/* Placeholders: the state check already passed; the rest comes later. */
+static void cmd_ready(int id)              { send_error(id, TTT_ERR_SERVER, "SERVER_ERROR not implemented yet"); }
+static void cmd_rematch(int id)            { send_error(id, TTT_ERR_SERVER, "SERVER_ERROR not implemented yet"); }
+static void cmd_move(int id, const char *a){ (void)a; send_error(id, TTT_ERR_SERVER, "SERVER_ERROR not implemented yet"); }
+static void cmd_stats(int id, const char *a){ (void)a; send_error(id, TTT_ERR_SERVER, "SERVER_ERROR not implemented yet"); }
+
+/* One complete line from a client, without the "\n" (or "\r\n"). Checks in
+ * the order ARCHITECTURE.md gives: syntax, logged in, state, then the
+ * command's own rules. */
 static void handle_line(int id, const char *line)
 {
+    client *c = &clients[id];
+    char arg[TTT_MAX_LINE];
+    ttt_command cmd = ttt_parse_command(line, arg, sizeof arg);
+
     server_log("client %d: %s", id, line);
-    send_line(id, "ECHO %s", line);
+
+    /* 1. Syntax. */
+    if (cmd == TTT_CMD_UNKNOWN || !arg_ok(cmd, arg)) {
+        send_error(id, TTT_ERR_BAD_COMMAND, "BAD_COMMAND");
+        return;
+    }
+    /* 2. Logged in. */
+    if (c->state == TTT_STATE_CONNECTED && cmd != TTT_CMD_LOGIN && cmd != TTT_CMD_PING &&
+        cmd != TTT_CMD_QUIT) {
+        send_error(id, TTT_ERR_NOT_LOGGED_IN, "NOT_LOGGED_IN");
+        return;
+    }
+    /* 3. State. */
+    if (!allowed_in_state(cmd, c->state)) {
+        send_error(id, TTT_ERR_WRONG_STATE, "WRONG_STATE");
+        return;
+    }
+    /* 4. The command itself. */
+    switch (cmd) {
+    case TTT_CMD_LOGIN:   cmd_login(id, arg); break;
+    case TTT_CMD_JOIN:    cmd_join(id); break;
+    case TTT_CMD_LEAVE:   cmd_leave(id); break;
+    case TTT_CMD_READY:   cmd_ready(id); break;
+    case TTT_CMD_REMATCH: cmd_rematch(id); break;
+    case TTT_CMD_MOVE:    cmd_move(id, arg); break;
+    case TTT_CMD_STATS:   cmd_stats(id, arg); break;
+    case TTT_CMD_PING:    send_line(id, "%d PONG", (int)TTT_OK_PONG); break;
+    case TTT_CMD_QUIT:
+        send_line(id, "%d BYE", (int)TTT_OK_BYE);
+        c->closing = 1;
+        break;
+    default:
+        break;
+    }
 }
 
 /* Cuts every complete line out of the client's buffer and handles it. What's
