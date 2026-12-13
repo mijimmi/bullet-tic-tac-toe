@@ -32,6 +32,71 @@ static void test_constants(void)
     CHECK(TTT_CLOCK_MS == 5000);
 }
 
+/* ---- Protocol parsing -------------------------------------------------------- */
+
+static void test_parse_command(void)
+{
+    char arg[32];
+
+    /* Every keyword is recognized. */
+    CHECK(ttt_parse_command("LOGIN alice", arg, sizeof arg) == TTT_CMD_LOGIN);
+    CHECK(strcmp(arg, "alice") == 0);
+    CHECK(ttt_parse_command("JOIN", arg, sizeof arg) == TTT_CMD_JOIN);
+    CHECK(ttt_parse_command("LEAVE", arg, sizeof arg) == TTT_CMD_LEAVE);
+    CHECK(ttt_parse_command("MOVE 4", arg, sizeof arg) == TTT_CMD_MOVE);
+    CHECK(strcmp(arg, "4") == 0);
+    CHECK(ttt_parse_command("READY", arg, sizeof arg) == TTT_CMD_READY);
+    CHECK(ttt_parse_command("REMATCH", arg, sizeof arg) == TTT_CMD_REMATCH);
+    CHECK(ttt_parse_command("STATS", arg, sizeof arg) == TTT_CMD_STATS);
+    CHECK(ttt_parse_command("STATS bob", arg, sizeof arg) == TTT_CMD_STATS);
+    CHECK(strcmp(arg, "bob") == 0);
+    CHECK(ttt_parse_command("PING", arg, sizeof arg) == TTT_CMD_PING);
+    CHECK(ttt_parse_command("QUIT", arg, sizeof arg) == TTT_CMD_QUIT);
+
+    /* No argument: arg comes back empty, not left over from the last call. */
+    CHECK(ttt_parse_command("JOIN", arg, sizeof arg) == TTT_CMD_JOIN);
+    CHECK(arg[0] == '\0');
+
+    /* Case-sensitive, exact keywords only. */
+    CHECK(ttt_parse_command("move 4", arg, sizeof arg) == TTT_CMD_UNKNOWN);
+    CHECK(ttt_parse_command("MOVES 4", arg, sizeof arg) == TTT_CMD_UNKNOWN);
+    CHECK(ttt_parse_command("MOV", arg, sizeof arg) == TTT_CMD_UNKNOWN);
+    CHECK(ttt_parse_command("", arg, sizeof arg) == TTT_CMD_UNKNOWN);
+    CHECK(ttt_parse_command(" JOIN", arg, sizeof arg) == TTT_CMD_UNKNOWN);
+    CHECK(ttt_parse_command("HELLO world", arg, sizeof arg) == TTT_CMD_UNKNOWN);
+    CHECK(arg[0] == '\0');
+
+    /* The parser only splits; checking the argument is the command's job. */
+    CHECK(ttt_parse_command("MOVE abc", arg, sizeof arg) == TTT_CMD_MOVE);
+    CHECK(strcmp(arg, "abc") == 0);
+
+    /* A long argument is cut to fit, never written past arg_len. */
+    {
+        char small[4] = { 'x', 'x', 'x', 'x' };
+        CHECK(ttt_parse_command("LOGIN abcdefgh", small, sizeof small) == TTT_CMD_LOGIN);
+        CHECK(strcmp(small, "abc") == 0);
+    }
+
+    /* The caller may not want the argument at all. */
+    CHECK(ttt_parse_command("PING", NULL, 0) == TTT_CMD_PING);
+}
+
+static void test_nick_is_valid(void)
+{
+    CHECK(ttt_nick_is_valid("alice") == 1);
+    CHECK(ttt_nick_is_valid("A") == 1);
+    CHECK(ttt_nick_is_valid("Player_1-x") == 1);
+    CHECK(ttt_nick_is_valid("abcdefghijklmnop") == 1);   /* 16: the limit */
+
+    CHECK(ttt_nick_is_valid("") == 0);
+    CHECK(ttt_nick_is_valid("abcdefghijklmnopq") == 0);  /* 17: too long */
+    CHECK(ttt_nick_is_valid("bad nick") == 0);           /* space */
+    CHECK(ttt_nick_is_valid("semi;colon") == 0);
+    CHECK(ttt_nick_is_valid("dot.name") == 0);
+    CHECK(ttt_nick_is_valid("caf\xc3\xa9") == 0);        /* non-ASCII */
+    CHECK(ttt_nick_is_valid(NULL) == 0);
+}
+
 /* ---- Board ------------------------------------------------------------------ */
 
 /* Plays cells in order, X first, alternating. Returns the last result. */
@@ -473,6 +538,8 @@ static void test_local_server_draws(void)
 int main(void)
 {
     test_constants();
+    test_parse_command();
+    test_nick_is_valid();
     test_board_start();
     test_every_win_line();
     test_draw();
