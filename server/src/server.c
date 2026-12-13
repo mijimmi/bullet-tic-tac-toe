@@ -17,6 +17,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "discovery.h"
@@ -37,9 +38,13 @@ typedef struct {
     char           inbuf[TTT_MAX_LINE];     /* bytes received, not yet a line */
     size_t         inlen;
     int            closing;                 /* drop it at the end of this pass */
+    int            foe;                     /* opponent's id once MATCHED, else -1 */
+    char           side;                    /* 'X' or 'O' this round */
 } client;
 
 static client clients[TTT_MAX_CLIENTS];
+
+static player_stats stats_of(const char *nick);   /* below, with the commands */
 
 static void server_log(const char *fmt, ...)
 {
@@ -92,6 +97,7 @@ static int add_client(ttt_socket s)
             memset(&clients[i], 0, sizeof clients[i]);
             clients[i].sock = s;
             clients[i].state = TTT_STATE_CONNECTED;
+            clients[i].foe = -1;
             return i;
         }
     }
@@ -103,10 +109,22 @@ static void remove_client(int id)
     client *c = &clients[id];
     char junk[512];
 
-    /* Leaving while queued: nobody should get paired with a ghost.
-     * Later steps: MATCHED / IN_GAME / ROUND_OVER (forfeit, re-queue the foe). */
+    /* Leaving while queued: nobody should get paired with a ghost. */
     if (c->state == TTT_STATE_WAITING)
         matchmaker_remove(id);
+
+    /* Leaving while MATCHED counts as not ready: the foe goes straight back
+     * into the queue instead of waiting for someone who's gone.
+     * Later steps: IN_GAME (forfeit) and ROUND_OVER. */
+    if (c->state == TTT_STATE_MATCHED && c->foe >= 0) {
+        client *f = &clients[c->foe];
+        if (f->sock != TTT_INVALID_SOCKET && f->state == TTT_STATE_MATCHED) {
+            f->state = TTT_STATE_WAITING;
+            f->foe = -1;
+            matchmaker_enqueue(c->foe, stats_of(f->nick).rating, ttt_now_ms());
+            send_line(c->foe, "%d QUEUED", (int)TTT_OK_QUEUED);
+        }
+    }
     server_log("client %d disconnected%s%s", id, c->nick[0] ? ": " : "", c->nick);
 
     /* Closing a socket that still has unread bytes makes the OS send a reset
@@ -380,6 +398,34 @@ static void accept_client(ttt_socket listener)
     server_log("client %d connected", id);
 }
 
+/* ---- Pairing ---------------------------------------------------------------- */
+
+/* The matchmaker paired a and b: flip the coin for X and O and tell both.
+ * Round 1; the ready check (TTT_READY_MS) comes next. */
+static void on_pair(int a, int b, void *user)
+{
+    int x = (rand() & 1) ? a : b;
+    int pair[2];
+    int k;
+
+    (void)user;
+    pair[0] = a;
+    pair[1] = b;
+    for (k = 0; k < 2; k++) {
+        int me = pair[k], foe = pair[1 - k];
+        clients[me].state = TTT_STATE_MATCHED;
+        clients[me].foe = foe;
+        clients[me].side = me == x ? 'X' : 'O';
+    }
+    for (k = 0; k < 2; k++) {
+        int me = pair[k], foe = pair[1 - k];
+        send_line(me, "%d MATCH %c %s %d %d 1", (int)TTT_EV_MATCH, clients[me].side,
+                  clients[foe].nick, stats_of(clients[foe].nick).rating, TTT_CLOCK_MS);
+    }
+    server_log("paired %s (%c) with %s (%c)", clients[a].nick, clients[a].side,
+               clients[b].nick, clients[b].side);
+}
+
 /* ---- The loop --------------------------------------------------------------- */
 
 /* How long select() may sleep. Later steps shorten it to the nearest game
@@ -396,6 +442,7 @@ int server_run(const server_config *cfg)
 
     for (i = 0; i < TTT_MAX_CLIENTS; i++)
         clients[i].sock = TTT_INVALID_SOCKET;
+    srand((unsigned)ttt_now_ms());   /* a different coin flip every run */
 
     listener = open_listen_socket(cfg->tcp_port);
     if (listener == TTT_INVALID_SOCKET) {
@@ -471,7 +518,11 @@ int server_run(const server_config *cfg)
             if (clients[i].sock != TTT_INVALID_SOCKET && clients[i].closing)
                 remove_client(i);
 
-        /* Later steps: tick game clocks, the matchmaker and the deadlines. */
+        /* 5. Pair whoever can be paired now. After step 4, so nobody gets
+         * paired with someone who just left. */
+        matchmaker_tick(ttt_now_ms(), on_pair, NULL);
+
+        /* Later steps: tick game clocks and the ready/rematch deadlines. */
     }
 
     if (udp != TTT_INVALID_SOCKET)

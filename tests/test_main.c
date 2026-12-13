@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "board.h"
+#include "matchmaker.h"
 #include "net/local_server.h"
 #include "protocol.h"
 #include "rating.h"
@@ -95,6 +96,118 @@ static void test_nick_is_valid(void)
     CHECK(ttt_nick_is_valid("dot.name") == 0);
     CHECK(ttt_nick_is_valid("caf\xc3\xa9") == 0);        /* non-ASCII */
     CHECK(ttt_nick_is_valid(NULL) == 0);
+}
+
+/* ---- Matchmaker ------------------------------------------------------------- */
+
+/* Records what matchmaker_tick pairs. */
+typedef struct {
+    int n;
+    int a[8], b[8];
+} mm_pairs;
+
+static void mm_record(int conn_a, int conn_b, void *user)
+{
+    mm_pairs *p = (mm_pairs *)user;
+    if (p->n < 8) {
+        p->a[p->n] = conn_a;
+        p->b[p->n] = conn_b;
+        p->n++;
+    }
+}
+
+/* Pairs formed at time now (ms), from a clean record. */
+static mm_pairs mm_tick_at(long long now)
+{
+    mm_pairs p;
+    memset(&p, 0, sizeof p);
+    matchmaker_tick(now, mm_record, &p);
+    return p;
+}
+
+static void mm_reset(void)
+{
+    int i;
+    for (i = 0; i < TTT_MAX_CLIENTS; i++)
+        matchmaker_remove(i);
+}
+
+static int mm_paired(const mm_pairs *p, int x, int y)
+{
+    int i;
+    for (i = 0; i < p->n; i++)
+        if ((p->a[i] == x && p->b[i] == y) || (p->a[i] == y && p->b[i] == x))
+            return 1;
+    return 0;
+}
+
+static void test_matchmaker(void)
+{
+    mm_pairs p;
+
+    /* One player alone: nobody to play. */
+    mm_reset();
+    matchmaker_enqueue(1, 1200, 0);
+    p = mm_tick_at(0);
+    CHECK(p.n == 0);
+
+    /* Close ratings (gap 50, window 100) meet at once, and leave the queue. */
+    matchmaker_enqueue(2, 1250, 0);
+    p = mm_tick_at(0);
+    CHECK(p.n == 1 && mm_paired(&p, 1, 2));
+    p = mm_tick_at(1000);
+    CHECK(p.n == 0);
+
+    /* Gap 400: the window is 100 + 50/s, so it reaches 400 at exactly 6 s. */
+    mm_reset();
+    matchmaker_enqueue(1, 1200, 0);
+    matchmaker_enqueue(2, 1600, 0);
+    CHECK(mm_tick_at(0).n == 0);
+    CHECK(mm_tick_at(5999).n == 0);
+    p = mm_tick_at(6000);
+    CHECK(p.n == 1 && mm_paired(&p, 1, 2));
+
+    /* The closest rating inside the window wins, not the first one found. */
+    mm_reset();
+    matchmaker_enqueue(1, 1200, 0);
+    matchmaker_enqueue(2, 1290, 100);
+    matchmaker_enqueue(3, 1210, 200);
+    p = mm_tick_at(200);
+    CHECK(p.n == 1 && mm_paired(&p, 1, 3));
+    p = mm_tick_at(300);
+    CHECK(p.n == 0);   /* 2 is left on its own */
+
+    /* Oldest first: 1 has waited longest, so it picks before 3 does,
+     * even though 3 and 4 are a closer pair. */
+    mm_reset();
+    matchmaker_enqueue(1, 1300, 0);
+    matchmaker_enqueue(3, 1240, 2000);
+    matchmaker_enqueue(4, 1235, 2000);
+    p = mm_tick_at(2000);   /* 1's window is 200: 3 (gap 60) is closest */
+    CHECK(p.n == 1 && mm_paired(&p, 1, 3));
+
+    /* Two pairs can form in the same tick. */
+    mm_reset();
+    matchmaker_enqueue(1, 1000, 0);
+    matchmaker_enqueue(2, 1500, 0);
+    matchmaker_enqueue(3, 1010, 0);
+    matchmaker_enqueue(4, 1520, 0);
+    p = mm_tick_at(0);
+    CHECK(p.n == 2 && mm_paired(&p, 1, 3) && mm_paired(&p, 2, 4));
+
+    /* Someone who left the queue is never paired. */
+    mm_reset();
+    matchmaker_enqueue(1, 1200, 0);
+    matchmaker_enqueue(2, 1200, 0);
+    matchmaker_remove(2);
+    CHECK(mm_tick_at(0).n == 0);
+
+    /* Joining twice doesn't put you in twice (you can't play yourself). */
+    mm_reset();
+    matchmaker_enqueue(1, 1200, 0);
+    matchmaker_enqueue(1, 1200, 0);
+    CHECK(mm_tick_at(0).n == 0);
+    mm_reset();
 }
 
 /* ---- Board ------------------------------------------------------------------ */
@@ -540,6 +653,7 @@ int main(void)
     test_constants();
     test_parse_command();
     test_nick_is_valid();
+    test_matchmaker();
     test_board_start();
     test_every_win_line();
     test_draw();
