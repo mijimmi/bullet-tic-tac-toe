@@ -391,7 +391,7 @@ static long long ms_until_next_deadline(void)
 
 int server_run(const server_config *cfg)
 {
-    ttt_socket listener;
+    ttt_socket listener, udp;
     int i;
 
     for (i = 0; i < TTT_MAX_CLIENTS; i++)
@@ -403,6 +403,14 @@ int server_run(const server_config *cfg)
         return 1;
     }
     server_log("'%s' listening on TCP %d", cfg->name, cfg->tcp_port);
+
+    /* Without discovery players can still connect by IP, so carry on. */
+    udp = discovery_open();
+    if (udp == TTT_INVALID_SOCKET)
+        server_log("warning: discovery off, UDP %d is busy (clients need --server)",
+                   TTT_DISCOVERY_PORT);
+    else
+        server_log("discovery on UDP %d", TTT_DISCOVERY_PORT);
 
     for (;;) {
         fd_set readable;
@@ -416,6 +424,13 @@ int server_run(const server_config *cfg)
         /* 1. Which sockets do we want to hear from? All of them. */
         FD_ZERO(&readable);
         FD_SET(listener, &readable);
+        if (udp != TTT_INVALID_SOCKET) {
+            FD_SET(udp, &readable);
+#ifndef _WIN32
+            if ((int)udp > max_fd)
+                max_fd = (int)udp;
+#endif
+        }
         for (i = 0; i < TTT_MAX_CLIENTS; i++) {
             if (clients[i].sock == TTT_INVALID_SOCKET)
                 continue;
@@ -442,6 +457,8 @@ int server_run(const server_config *cfg)
         /* 3. Handle whoever is ready. */
         if (FD_ISSET(listener, &readable))
             accept_client(listener);
+        if (udp != TTT_INVALID_SOCKET && FD_ISSET(udp, &readable))
+            discovery_handle(udp, cfg->tcp_port, cfg->name);
         for (i = 0; i < TTT_MAX_CLIENTS; i++) {
             if (clients[i].sock != TTT_INVALID_SOCKET && !clients[i].closing &&
                 FD_ISSET(clients[i].sock, &readable))
@@ -457,6 +474,8 @@ int server_run(const server_config *cfg)
         /* Later steps: tick game clocks, the matchmaker and the deadlines. */
     }
 
+    if (udp != TTT_INVALID_SOCKET)
+        ttt_socket_close(udp);
     ttt_socket_close(listener);
     return 1;
 }
