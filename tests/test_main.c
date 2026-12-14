@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "board.h"
+#include "matchmaker.h"
 #include "net/local_server.h"
 #include "protocol.h"
 #include "rating.h"
@@ -30,6 +31,183 @@ static void test_constants(void)
     CHECK(strcmp(ttt_command_name(TTT_CMD_MOVE), "MOVE") == 0);
     CHECK(strcmp(ttt_command_name(TTT_CMD_REMATCH), "REMATCH") == 0);
     CHECK(TTT_CLOCK_MS == 5000);
+}
+
+/* ---- Protocol parsing -------------------------------------------------------- */
+
+static void test_parse_command(void)
+{
+    char arg[32];
+
+    /* Every keyword is recognized. */
+    CHECK(ttt_parse_command("LOGIN alice", arg, sizeof arg) == TTT_CMD_LOGIN);
+    CHECK(strcmp(arg, "alice") == 0);
+    CHECK(ttt_parse_command("JOIN", arg, sizeof arg) == TTT_CMD_JOIN);
+    CHECK(ttt_parse_command("LEAVE", arg, sizeof arg) == TTT_CMD_LEAVE);
+    CHECK(ttt_parse_command("MOVE 4", arg, sizeof arg) == TTT_CMD_MOVE);
+    CHECK(strcmp(arg, "4") == 0);
+    CHECK(ttt_parse_command("READY", arg, sizeof arg) == TTT_CMD_READY);
+    CHECK(ttt_parse_command("REMATCH", arg, sizeof arg) == TTT_CMD_REMATCH);
+    CHECK(ttt_parse_command("STATS", arg, sizeof arg) == TTT_CMD_STATS);
+    CHECK(ttt_parse_command("STATS bob", arg, sizeof arg) == TTT_CMD_STATS);
+    CHECK(strcmp(arg, "bob") == 0);
+    CHECK(ttt_parse_command("PING", arg, sizeof arg) == TTT_CMD_PING);
+    CHECK(ttt_parse_command("QUIT", arg, sizeof arg) == TTT_CMD_QUIT);
+
+    /* No argument: arg comes back empty, not left over from the last call. */
+    CHECK(ttt_parse_command("JOIN", arg, sizeof arg) == TTT_CMD_JOIN);
+    CHECK(arg[0] == '\0');
+
+    /* Case-sensitive, exact keywords only. */
+    CHECK(ttt_parse_command("move 4", arg, sizeof arg) == TTT_CMD_UNKNOWN);
+    CHECK(ttt_parse_command("MOVES 4", arg, sizeof arg) == TTT_CMD_UNKNOWN);
+    CHECK(ttt_parse_command("MOV", arg, sizeof arg) == TTT_CMD_UNKNOWN);
+    CHECK(ttt_parse_command("", arg, sizeof arg) == TTT_CMD_UNKNOWN);
+    CHECK(ttt_parse_command(" JOIN", arg, sizeof arg) == TTT_CMD_UNKNOWN);
+    CHECK(ttt_parse_command("HELLO world", arg, sizeof arg) == TTT_CMD_UNKNOWN);
+    CHECK(arg[0] == '\0');
+
+    /* The parser only splits; checking the argument is the command's job. */
+    CHECK(ttt_parse_command("MOVE abc", arg, sizeof arg) == TTT_CMD_MOVE);
+    CHECK(strcmp(arg, "abc") == 0);
+
+    /* A long argument is cut to fit, never written past arg_len. */
+    {
+        char small[4] = { 'x', 'x', 'x', 'x' };
+        CHECK(ttt_parse_command("LOGIN abcdefgh", small, sizeof small) == TTT_CMD_LOGIN);
+        CHECK(strcmp(small, "abc") == 0);
+    }
+
+    /* The caller may not want the argument at all. */
+    CHECK(ttt_parse_command("PING", NULL, 0) == TTT_CMD_PING);
+}
+
+static void test_nick_is_valid(void)
+{
+    CHECK(ttt_nick_is_valid("alice") == 1);
+    CHECK(ttt_nick_is_valid("A") == 1);
+    CHECK(ttt_nick_is_valid("Player_1-x") == 1);
+    CHECK(ttt_nick_is_valid("abcdefghijklmnop") == 1);   /* 16: the limit */
+
+    CHECK(ttt_nick_is_valid("") == 0);
+    CHECK(ttt_nick_is_valid("abcdefghijklmnopq") == 0);  /* 17: too long */
+    CHECK(ttt_nick_is_valid("bad nick") == 0);           /* space */
+    CHECK(ttt_nick_is_valid("semi;colon") == 0);
+    CHECK(ttt_nick_is_valid("dot.name") == 0);
+    CHECK(ttt_nick_is_valid("caf\xc3\xa9") == 0);        /* non-ASCII */
+    CHECK(ttt_nick_is_valid(NULL) == 0);
+}
+
+/* ---- Matchmaker ------------------------------------------------------------- */
+
+/* Records what matchmaker_tick pairs. */
+typedef struct {
+    int n;
+    int a[8], b[8];
+} mm_pairs;
+
+static void mm_record(int conn_a, int conn_b, void *user)
+{
+    mm_pairs *p = (mm_pairs *)user;
+    if (p->n < 8) {
+        p->a[p->n] = conn_a;
+        p->b[p->n] = conn_b;
+        p->n++;
+    }
+}
+
+/* Pairs formed at time now (ms), from a clean record. */
+static mm_pairs mm_tick_at(long long now)
+{
+    mm_pairs p;
+    memset(&p, 0, sizeof p);
+    matchmaker_tick(now, mm_record, &p);
+    return p;
+}
+
+static void mm_reset(void)
+{
+    int i;
+    for (i = 0; i < TTT_MAX_CLIENTS; i++)
+        matchmaker_remove(i);
+}
+
+static int mm_paired(const mm_pairs *p, int x, int y)
+{
+    int i;
+    for (i = 0; i < p->n; i++)
+        if ((p->a[i] == x && p->b[i] == y) || (p->a[i] == y && p->b[i] == x))
+            return 1;
+    return 0;
+}
+
+static void test_matchmaker(void)
+{
+    mm_pairs p;
+
+    /* One player alone: nobody to play. */
+    mm_reset();
+    matchmaker_enqueue(1, 1200, 0);
+    p = mm_tick_at(0);
+    CHECK(p.n == 0);
+
+    /* Close ratings (gap 50, window 100) meet at once, and leave the queue. */
+    matchmaker_enqueue(2, 1250, 0);
+    p = mm_tick_at(0);
+    CHECK(p.n == 1 && mm_paired(&p, 1, 2));
+    p = mm_tick_at(1000);
+    CHECK(p.n == 0);
+
+    /* Gap 400: the window is 100 + 50/s, so it reaches 400 at exactly 6 s. */
+    mm_reset();
+    matchmaker_enqueue(1, 1200, 0);
+    matchmaker_enqueue(2, 1600, 0);
+    CHECK(mm_tick_at(0).n == 0);
+    CHECK(mm_tick_at(5999).n == 0);
+    p = mm_tick_at(6000);
+    CHECK(p.n == 1 && mm_paired(&p, 1, 2));
+
+    /* The closest rating inside the window wins, not the first one found. */
+    mm_reset();
+    matchmaker_enqueue(1, 1200, 0);
+    matchmaker_enqueue(2, 1290, 100);
+    matchmaker_enqueue(3, 1210, 200);
+    p = mm_tick_at(200);
+    CHECK(p.n == 1 && mm_paired(&p, 1, 3));
+    p = mm_tick_at(300);
+    CHECK(p.n == 0);   /* 2 is left on its own */
+
+    /* Oldest first: 1 has waited longest, so it picks before 3 does,
+     * even though 3 and 4 are a closer pair. */
+    mm_reset();
+    matchmaker_enqueue(1, 1300, 0);
+    matchmaker_enqueue(3, 1240, 2000);
+    matchmaker_enqueue(4, 1235, 2000);
+    p = mm_tick_at(2000);   /* 1's window is 200: 3 (gap 60) is closest */
+    CHECK(p.n == 1 && mm_paired(&p, 1, 3));
+
+    /* Two pairs can form in the same tick. */
+    mm_reset();
+    matchmaker_enqueue(1, 1000, 0);
+    matchmaker_enqueue(2, 1500, 0);
+    matchmaker_enqueue(3, 1010, 0);
+    matchmaker_enqueue(4, 1520, 0);
+    p = mm_tick_at(0);
+    CHECK(p.n == 2 && mm_paired(&p, 1, 3) && mm_paired(&p, 2, 4));
+
+    /* Someone who left the queue is never paired. */
+    mm_reset();
+    matchmaker_enqueue(1, 1200, 0);
+    matchmaker_enqueue(2, 1200, 0);
+    matchmaker_remove(2);
+    CHECK(mm_tick_at(0).n == 0);
+
+    /* Joining twice doesn't put you in twice (you can't play yourself). */
+    mm_reset();
+    matchmaker_enqueue(1, 1200, 0);
+    matchmaker_enqueue(1, 1200, 0);
+    CHECK(mm_tick_at(0).n == 0);
+    mm_reset();
 }
 
 /* ---- Board ------------------------------------------------------------------ */
@@ -473,6 +651,9 @@ static void test_local_server_draws(void)
 int main(void)
 {
     test_constants();
+    test_parse_command();
+    test_nick_is_valid();
+    test_matchmaker();
     test_board_start();
     test_every_win_line();
     test_draw();
