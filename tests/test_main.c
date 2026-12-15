@@ -8,6 +8,7 @@
 #include "board.h"
 #include "matchmaker.h"
 #include "net/local_server.h"
+#include "players.h"
 #include "protocol.h"
 #include "rating.h"
 #include "round.h"
@@ -460,6 +461,102 @@ static void test_rating(void)
     CHECK(ttt_rating_delta(1200, 1200, TTT_SCORE_LOSS) == -16);
 }
 
+/* ---- Player stats (server/src/players.c) --------------------------------------- */
+
+/* Field by field: memcmp would also compare the struct's padding bytes. */
+static int same_stats(const player_stats *x, const player_stats *y)
+{
+    return strcmp(x->nick, y->nick) == 0 && x->rating == y->rating && x->wins == y->wins &&
+           x->losses == y->losses && x->draws == y->draws && x->streak == y->streak &&
+           x->best_streak == y->best_streak;
+}
+
+/* The store is global and never shrinks, so each check uses its own nicks. */
+static void test_players(void)
+{
+    const char *path = "ttt_test_stats.txt";
+    player_stats *a, *b, *c;
+    FILE *f;
+    int delta;
+
+    /* New player: 1200, everything else 0. Found again by nick, same slot. */
+    CHECK(players_find("pl_alice") == NULL);
+    a = players_get_or_create("pl_alice");
+    CHECK(a != NULL && strcmp(a->nick, "pl_alice") == 0);
+    CHECK(a->rating == TTT_RATING_START && a->wins == 0 && a->losses == 0 && a->draws == 0 &&
+          a->streak == 0 && a->best_streak == 0);
+    CHECK(players_find("pl_alice") == a && players_get_or_create("pl_alice") == a);
+    CHECK(players_find("PL_ALICE") == NULL);   /* nicks are case-sensitive */
+
+    /* Invalid nicks are never stored. */
+    CHECK(players_get_or_create("bad nick") == NULL);
+    CHECK(players_get_or_create("") == NULL);
+    CHECK(players_get_or_create("seventeen_chars_x") == NULL);
+    CHECK(players_find("bad nick") == NULL);
+
+    /* A win: same numbers as ttt_rating_update, streaks counted. */
+    b = players_get_or_create("pl_bob");
+    delta = players_record_round(a, b, TTT_SCORE_WIN);
+    CHECK(delta == 16 && a->rating == 1216 && b->rating == 1184);
+    CHECK(a->wins == 1 && a->streak == 1 && a->best_streak == 1 && b->losses == 1);
+    CHECK(b->streak == 0 && b->wins == 0);
+
+    /* Another win: the streak grows, and the favourite gains less. */
+    delta = players_record_round(a, b, TTT_SCORE_WIN);
+    CHECK(delta == ttt_rating_delta(1216, 1184, TTT_SCORE_WIN) && delta < 16);
+    CHECK(a->wins == 2 && a->streak == 2 && a->best_streak == 2);
+    CHECK(a->rating + b->rating == 2400);   /* points only change hands */
+
+    /* A draw ends the streak but keeps the best; it's a draw for both. */
+    players_record_round(a, b, TTT_SCORE_DRAW);
+    CHECK(a->draws == 1 && b->draws == 1 && a->streak == 0 && a->best_streak == 2);
+
+    /* From b's side: a loss for a (the score is a's), a win for b. */
+    delta = players_record_round(b, a, TTT_SCORE_WIN);
+    CHECK(delta > 16);   /* the underdog wins: more than an even game's 16 */
+    CHECK(b->wins == 1 && b->streak == 1 && b->best_streak == 1 && a->losses == 1);
+    CHECK(a->rating + b->rating == 2400);
+
+    /* Save, scramble memory, load: back to what was saved. */
+    a->streak = 1;   /* a streak in progress should survive the restart */
+    a->wins++;
+    CHECK(players_save(path) == 0);
+    {
+        player_stats saved_a = *a, saved_b = *b;
+        a->rating = b->rating = 1;
+        a->wins = b->losses = 99;
+        CHECK(players_load(path) == 0);
+        CHECK(same_stats(a, &saved_a));
+        CHECK(same_stats(b, &saved_b));
+    }
+
+    /* Bad lines are skipped, good ones in the same file still load. */
+    f = fopen(path, "w");
+    CHECK(f != NULL);
+    if (f) {
+        fputs("pl_carol 1300 4 1 0 2 3\n", f);
+        fputs("bad nick 1200 0 0 0 0 0\n", f);      /* nick with a space */
+        fputs("pl_dave 1200 1 2\n", f);             /* too few fields    */
+        fputs("pl_erin 1200 -1 0 0 0 0\n", f);      /* negative count    */
+        fputs("pl_fay 1200 0 0 0 0 0 7\n", f);      /* one field too many */
+        fputs("pl_gus 1200 3 0 0 3 1\n", f);        /* streak > best     */
+        fclose(f);
+    }
+    CHECK(players_load(path) == 0);
+    c = players_find("pl_carol");
+    CHECK(c != NULL && c->rating == 1300 && c->wins == 4 && c->losses == 1 && c->draws == 0 &&
+          c->streak == 2 && c->best_streak == 3);
+    CHECK(players_find("pl_dave") == NULL && players_find("pl_erin") == NULL &&
+          players_find("pl_fay") == NULL && players_find("pl_gus") == NULL);
+    remove(path);
+
+    /* No file yet is fine; no path means memory only, nothing touched. */
+    CHECK(players_load(path) == 0);
+    CHECK(players_load(NULL) == 0 && players_load("") == 0);
+    CHECK(players_save(NULL) == 0 && players_save("") == 0);
+    CHECK(players_find("pl_carol") == c);
+}
+
 /* ---- The local referee: the protocol, end to end ------------------------------ */
 
 static long long now_ms;
@@ -664,6 +761,7 @@ int main(void)
     test_round_endings();
     test_set();
     test_rating();
+    test_players();
     test_local_server();
     test_local_server_draws();
 
