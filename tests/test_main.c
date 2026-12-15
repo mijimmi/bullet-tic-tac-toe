@@ -5,9 +5,15 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifndef _WIN32
+#include <sys/stat.h>   /* chmod */
+#include <unistd.h>     /* geteuid */
+#endif
+
 #include "board.h"
 #include "matchmaker.h"
 #include "net/local_server.h"
+#include "players.h"
 #include "protocol.h"
 #include "rating.h"
 #include "round.h"
@@ -460,6 +466,172 @@ static void test_rating(void)
     CHECK(ttt_rating_delta(1200, 1200, TTT_SCORE_LOSS) == -16);
 }
 
+/* ---- Player stats (server/src/players.c) --------------------------------------- */
+
+/* Field by field: memcmp would also compare the struct's padding bytes. */
+static int same_stats(const player_stats *x, const player_stats *y)
+{
+    return strcmp(x->nick, y->nick) == 0 && x->rating == y->rating && x->wins == y->wins &&
+           x->losses == y->losses && x->draws == y->draws && x->streak == y->streak &&
+           x->best_streak == y->best_streak;
+}
+
+/* Deletes the stats file and players_save's temp file, if either is there. */
+static void remove_stats_files(const char *path)
+{
+    char tmp[64];
+    remove(path);
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    remove(tmp);
+}
+
+static void test_players(void)
+{
+    const char *path = "ttt_test_stats.txt";
+    player_stats *a, *b, *c;
+    FILE *f;
+    int delta;
+
+    remove_stats_files(path);   /* left over from a run that failed midway */
+
+    /* New player: 1200, everything else 0. Found again by nick, same slot. */
+    CHECK(players_find("pl_alice") == NULL);
+    a = players_get_or_create("pl_alice");
+    CHECK(a != NULL && strcmp(a->nick, "pl_alice") == 0);
+    CHECK(a->rating == TTT_RATING_START && a->wins == 0 && a->losses == 0 && a->draws == 0 &&
+          a->streak == 0 && a->best_streak == 0);
+    CHECK(players_find("pl_alice") == a && players_get_or_create("pl_alice") == a);
+    CHECK(players_find("PL_ALICE") == NULL);   /* nicks are case-sensitive */
+
+    /* Invalid nicks are never stored. */
+    CHECK(players_get_or_create("bad nick") == NULL);
+    CHECK(players_get_or_create("") == NULL);
+    CHECK(players_get_or_create("seventeen_chars_x") == NULL);
+    CHECK(players_find("bad nick") == NULL);
+
+    /* A win: same numbers as ttt_rating_update, streaks counted. */
+    b = players_get_or_create("pl_bob");
+    delta = players_record_round(a, b, TTT_SCORE_WIN);
+    CHECK(delta == 16 && a->rating == 1216 && b->rating == 1184);
+    CHECK(a->wins == 1 && a->streak == 1 && a->best_streak == 1 && b->losses == 1);
+    CHECK(b->streak == 0 && b->wins == 0);
+
+    /* Another win: the streak grows, and the favourite gains less. */
+    delta = players_record_round(a, b, TTT_SCORE_WIN);
+    CHECK(delta == ttt_rating_delta(1216, 1184, TTT_SCORE_WIN) && delta < 16);
+    CHECK(a->wins == 2 && a->streak == 2 && a->best_streak == 2);
+    CHECK(a->rating + b->rating == 2400);   /* points only change hands */
+
+    /* A draw ends the streak but keeps the best; it's a draw for both. */
+    players_record_round(a, b, TTT_SCORE_DRAW);
+    CHECK(a->draws == 1 && b->draws == 1 && a->streak == 0 && a->best_streak == 2);
+
+    /* From b's side: a loss for a (the score is a's), a win for b. */
+    delta = players_record_round(b, a, TTT_SCORE_WIN);
+    CHECK(delta > 16);   /* the underdog wins: more than an even game's 16 */
+    CHECK(b->wins == 1 && b->streak == 1 && b->best_streak == 1 && a->losses == 1);
+    CHECK(a->rating + b->rating == 2400);
+
+    /* A missing player changes nothing. */
+    CHECK(players_record_round(a, NULL, TTT_SCORE_WIN) == 0);
+    CHECK(players_record_round(NULL, b, TTT_SCORE_WIN) == 0);
+    CHECK(a->rating + b->rating == 2400 && a->wins == 2);
+
+    /* Save, scramble memory, load: back to what was saved. */
+    a->streak = 1;   /* a streak in progress should survive the restart */
+    a->wins++;
+    CHECK(players_save(path) == 0);
+    {
+        player_stats saved_a = *a, saved_b = *b;
+        a->rating = b->rating = 1;
+        a->wins = b->losses = 99;
+        CHECK(players_load(path) == 0);
+        CHECK(same_stats(a, &saved_a));
+        CHECK(same_stats(b, &saved_b));
+    }
+
+    /* Saving again replaces the existing file (rename here, MoveFileExA on
+     * Windows) and leaves no temp file behind. */
+    a->wins++;
+    CHECK(players_save(path) == 0);
+    {
+        int wins = a->wins;
+        char tmp[64];
+        a->wins = 0;
+        CHECK(players_load(path) == 0);
+        CHECK(a->wins == wins);
+        snprintf(tmp, sizeof tmp, "%s.tmp", path);
+        f = fopen(tmp, "r");
+        CHECK(f == NULL);
+        if (f)
+            fclose(f);
+    }
+
+    f = fopen(path, "w");
+    CHECK(f != NULL);
+    if (f) {
+        fputs("pl_carol 1300 4 1 0 2 3\n", f);
+        fputs("bad nick 1200 0 0 0 0 0\n", f);      /* nick with a space */
+        fputs("pl_dave 1200 1 2\n", f);             /* too few fields    */
+        fputs("pl_erin 1200 -1 0 0 0 0\n", f);      /* negative count    */
+        fputs("pl_fay 1200 0 0 0 0 0 7\n", f);      /* one field too many */
+        fputs("pl_gus 1200 3 0 0 3 1\n", f);        /* streak > best     */
+        fputs("pl_ivy 99999999999 0 0 0 0 0\n", f); /* doesn't fit an int */
+        fputs("pl_jay -5000 0 0 0 0 0\n", f);       /* rating out of range */
+        fputs("pl_kim 1200 1x 0 0 0 0\n", f);       /* not a number      */
+        /* Over TTT_MAX_LINE: its tail looks like a valid line but must not load. */
+        fprintf(f, "pl_head%*s pl_tail 1200 0 0 0 0 0\n", TTT_MAX_LINE, "");
+        fputs("pl_hank 1250 1 0 0 1 1\n", f);       /* still read after it */
+        fclose(f);
+    }
+    CHECK(players_load(path) == 0);
+    c = players_find("pl_carol");
+    CHECK(c != NULL && c->rating == 1300 && c->wins == 4 && c->losses == 1 && c->draws == 0 &&
+          c->streak == 2 && c->best_streak == 3);
+    CHECK(players_find("pl_dave") == NULL && players_find("pl_erin") == NULL &&
+          players_find("pl_fay") == NULL && players_find("pl_gus") == NULL);
+    CHECK(players_find("pl_ivy") == NULL && players_find("pl_jay") == NULL &&
+          players_find("pl_kim") == NULL);
+    CHECK(players_find("pl_head") == NULL && players_find("pl_tail") == NULL);
+    CHECK(players_find("pl_hank") != NULL && players_find("pl_hank")->rating == 1250);
+    remove_stats_files(path);
+
+    CHECK(players_load(path) == 0);   /* missing file: first run, fine */
+
+#ifndef _WIN32
+    /* There but unreadable: an error, not a first run. (Root reads anyway.) */
+    if (geteuid() != 0) {
+        f = fopen(path, "w");
+        CHECK(f != NULL);
+        if (f)
+            fclose(f);
+        CHECK(chmod(path, 0) == 0);
+        CHECK(players_load(path) == -1);
+        chmod(path, 0644);
+        remove_stats_files(path);
+    }
+#endif
+
+    CHECK(players_load(NULL) == 0 && players_load("") == 0);
+    CHECK(players_save(NULL) == 0 && players_save("") == 0);
+    CHECK(players_find("pl_carol") == c);
+
+    /* More players than the table holds: load what fits, but return -1 so the
+     * caller won't save a cut-down file over this one. Last: fills the table. */
+    f = fopen(path, "w");
+    CHECK(f != NULL);
+    if (f) {
+        int i;
+        for (i = 0; i < TTT_MAX_PLAYERS + 10; i++)
+            fprintf(f, "full%05d 1200 0 0 0 0 0\n", i);
+        fclose(f);
+    }
+    CHECK(players_load(path) == -1);
+    CHECK(players_find("full00000") != NULL);
+    CHECK(players_find("full01033") == NULL);
+    remove_stats_files(path);
+}
+
 /* ---- The local referee: the protocol, end to end ------------------------------ */
 
 static long long now_ms;
@@ -664,6 +836,7 @@ int main(void)
     test_round_endings();
     test_set();
     test_rating();
+    test_players();
     test_local_server();
     test_local_server_draws();
 
