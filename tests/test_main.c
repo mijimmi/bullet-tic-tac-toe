@@ -5,6 +5,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifndef _WIN32
+#include <sys/stat.h>   /* chmod */
+#include <unistd.h>     /* geteuid */
+#endif
+
 #include "board.h"
 #include "matchmaker.h"
 #include "net/local_server.h"
@@ -545,6 +550,23 @@ static void test_players(void)
         CHECK(same_stats(b, &saved_b));
     }
 
+    /* Saving again replaces the existing file (rename here, MoveFileExA on
+     * Windows) and leaves no temp file behind. */
+    a->wins++;
+    CHECK(players_save(path) == 0);
+    {
+        int wins = a->wins;
+        char tmp[64];
+        a->wins = 0;
+        CHECK(players_load(path) == 0);
+        CHECK(a->wins == wins);
+        snprintf(tmp, sizeof tmp, "%s.tmp", path);
+        f = fopen(tmp, "r");
+        CHECK(f == NULL);
+        if (f)
+            fclose(f);
+    }
+
     f = fopen(path, "w");
     CHECK(f != NULL);
     if (f) {
@@ -554,6 +576,9 @@ static void test_players(void)
         fputs("pl_erin 1200 -1 0 0 0 0\n", f);      /* negative count    */
         fputs("pl_fay 1200 0 0 0 0 0 7\n", f);      /* one field too many */
         fputs("pl_gus 1200 3 0 0 3 1\n", f);        /* streak > best     */
+        fputs("pl_ivy 99999999999 0 0 0 0 0\n", f); /* doesn't fit an int */
+        fputs("pl_jay -5000 0 0 0 0 0\n", f);       /* rating out of range */
+        fputs("pl_kim 1200 1x 0 0 0 0\n", f);       /* not a number      */
         /* Over TTT_MAX_LINE: its tail looks like a valid line but must not load. */
         fprintf(f, "pl_head%*s pl_tail 1200 0 0 0 0 0\n", TTT_MAX_LINE, "");
         fputs("pl_hank 1250 1 0 0 1 1\n", f);       /* still read after it */
@@ -565,14 +590,46 @@ static void test_players(void)
           c->streak == 2 && c->best_streak == 3);
     CHECK(players_find("pl_dave") == NULL && players_find("pl_erin") == NULL &&
           players_find("pl_fay") == NULL && players_find("pl_gus") == NULL);
+    CHECK(players_find("pl_ivy") == NULL && players_find("pl_jay") == NULL &&
+          players_find("pl_kim") == NULL);
     CHECK(players_find("pl_head") == NULL && players_find("pl_tail") == NULL);
     CHECK(players_find("pl_hank") != NULL && players_find("pl_hank")->rating == 1250);
     remove_stats_files(path);
 
-    CHECK(players_load(path) == 0);
+    CHECK(players_load(path) == 0);   /* missing file: first run, fine */
+
+#ifndef _WIN32
+    /* There but unreadable: an error, not a first run. (Root reads anyway.) */
+    if (geteuid() != 0) {
+        f = fopen(path, "w");
+        CHECK(f != NULL);
+        if (f)
+            fclose(f);
+        CHECK(chmod(path, 0) == 0);
+        CHECK(players_load(path) == -1);
+        chmod(path, 0644);
+        remove_stats_files(path);
+    }
+#endif
+
     CHECK(players_load(NULL) == 0 && players_load("") == 0);
     CHECK(players_save(NULL) == 0 && players_save("") == 0);
     CHECK(players_find("pl_carol") == c);
+
+    /* More players than the table holds: load what fits, but return -1 so the
+     * caller won't save a cut-down file over this one. Last: fills the table. */
+    f = fopen(path, "w");
+    CHECK(f != NULL);
+    if (f) {
+        int i;
+        for (i = 0; i < TTT_MAX_PLAYERS + 10; i++)
+            fprintf(f, "full%05d 1200 0 0 0 0 0\n", i);
+        fclose(f);
+    }
+    CHECK(players_load(path) == -1);
+    CHECK(players_find("full00000") != NULL);
+    CHECK(players_find("full01033") == NULL);
+    remove_stats_files(path);
 }
 
 /* ---- The local referee: the protocol, end to end ------------------------------ */
