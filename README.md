@@ -20,7 +20,7 @@ A networked tic-tac-toe game in C. The server matchmakes and referees, and the c
 - **Discovery:** the client finds the server by itself (UDP broadcast), so nobody types an IP address.
 - **Matchmaking:** players with close ratings are paired first. The allowed rating gap grows the longer someone waits.
 - **Referee:** the server validates every move and runs both chess-style clocks. If your clock runs out you lose; if you disconnect you forfeit.
-- **Matches:** up to 5 rounds against the same opponent, first to 3 wins. After every round both players choose REMATCH or LEAVE MATCH (10 s). Sides are decided by a coin flip each round.
+- **Matches:** up to 5 rounds against the same opponent, first to 3 wins. After every round both players choose REMATCH or FIND NEW FOE (10 s). Sides are decided by a coin flip each round.
 - **Stats:** Elo rating (start 1200, K=32) plus wins, losses and draws, updated after every round. Kept in memory only, so they reset when the server restarts.
 
 Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (wire format) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (modules, loops, rating).

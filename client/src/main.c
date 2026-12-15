@@ -339,7 +339,7 @@ int main(int argc, char **argv)
                         if (game.over && strcmp(game.reason, "FORFEIT") == 0 && game.winner == game.you_side)
                             k = ALERT_FOE_DROPPED;   /* mid-round: they dropped */
                         else if (game.over && !game.set_over && !timed_out)
-                            k = ALERT_FOE_LEFT;      /* LEAVE MATCH, or a drop, during the choice */
+                            k = ALERT_FOE_LEFT;      /* FIND NEW FOE, or a drop, during the choice */
                         else if (game.over && !game.set_over && game.chose == GAME_REMATCH)
                             k = ALERT_FOE_DECLINED;  /* you asked, they let it run out */
                         if (k != ALERT_NONE) {

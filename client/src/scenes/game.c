@@ -176,7 +176,7 @@ static float since_panel(const game_scene *g)
     return g->time - g->over_time - TTT_ROUND_END_MS / 1000.0f;
 }
 
-/* The panel's buttons: REMATCH and LEAVE MATCH side by side, or LEAVE MATCH
+/* The panel's buttons: REMATCH and FIND NEW FOE side by side, or FIND NEW FOE
  * alone once the match is over. */
 static Rectangle rematch_button(void)
 {
@@ -1080,7 +1080,7 @@ static void draw_round_panel(const game_scene *g, const player_profile *you, con
     {
         Rectangle b = leave_button(g);
         b.y += slide;
-        ui_button(b, "LEAVE MATCH", font, 15.0f, NULL, (Color){118, 92, 182, 255},
+        ui_button(b, "FIND NEW FOE", font, 15.0f, NULL, (Color){118, 92, 182, 255},
                   (Color){64, 42, 108, 255}, a);
     }
 

@@ -75,6 +75,6 @@ On Windows, `<winsock2.h>` (pulled in by `common/include/net.h`) and `raylib.h` 
 | LOGIN | nickname box, "Find Match" button, "searching for server..." | `200 WELCOME` + `210 QUEUED` → QUEUE |
 | QUEUE | "Finding opponent...", your rating | `220 MATCH` → GAME |
 | MATCH | both players, coin flip, READY ("ROUND N" on rematches) | `230 BOARD` → GAME |
-| GAME | board, both clocks, names, ratings, W-L-D, match score; after `240 RESULT` the round's result with REMATCH / LEAVE MATCH | `220 MATCH` → MATCH (rematch), `210 QUEUED` → QUEUE |
+| GAME | board, both clocks, names, ratings, W-L-D, match score; after `240 RESULT` the round's result with REMATCH / FIND NEW FOE | `220 MATCH` → MATCH (rematch), `210 QUEUED` → QUEUE |
 
 Run `ttt_client --local` to play the whole flow alone: `client/src/net/local_server.c` answers the client's lines the way the server would.

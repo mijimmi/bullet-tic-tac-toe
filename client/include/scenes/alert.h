@@ -6,7 +6,7 @@
  *                       that round counts as a forfeit); BACK TO TITLE
  *   ALERT_FOE_DROPPED   the foe disconnected mid-round: you win it by
  *                       FORFEIT and the match ends
- *   ALERT_FOE_LEFT      the foe left during the rematch choice (LEAVE MATCH
+ *   ALERT_FOE_LEFT      the foe left during the rematch choice (FIND NEW FOE
  *                       or a disconnect: the server says the same 210 QUEUED)
  *   ALERT_FOE_DECLINED  you asked for a rematch and the foe never answered
  *   ALERT_FOE_NO_SHOW   the foe didn't ready up on the match-found screen

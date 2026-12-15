@@ -14,7 +14,7 @@
 #define FADE_IN   0.30f
 
 static const Rectangle STATS = { 168, 322, 304, 84 };
-static const Rectangle LEAVE = { 216, 448, 208, 58 };
+static const Rectangle MENU  = { 216, 448, 208, 58 };
 
 /* ---- Pixel icons -------------------------------------------------------------
  * One character per pixel; see ui_icon. '#' is always the ink outline. */
@@ -46,7 +46,7 @@ int queue_update(void)
 {
     if (IsKeyPressed(KEY_ESCAPE))
         return 1;
-    return ui_clicked(LEAVE);
+    return ui_clicked(MENU);
 }
 
 void queue_draw(const player_profile *p, float time)
@@ -72,5 +72,5 @@ void queue_draw(const player_profile *p, float time)
     ui_panel(STATS, a);
     stats_draw(p, STATS, time, a);
 
-    ui_button(LEAVE, "LEAVE", font, 30.0f, &EXIT, (Color){ 118, 92, 182, 255 }, (Color){ 64, 42, 108, 255 }, a);
+    ui_button(MENU, "MENU", font, 30.0f, &EXIT, (Color){ 118, 92, 182, 255 }, (Color){ 64, 42, 108, 255 }, a);
 }

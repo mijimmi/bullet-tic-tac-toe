@@ -284,7 +284,7 @@ void local_server_send(local_server *s, const char *line, long long now_ms)
             s->state = TTT_STATE_LOBBY;
             reply(s, TTT_OK_LEFT_QUEUE, "LEFT_QUEUE");
         } else if (s->state == TTT_STATE_ROUND_OVER) {
-            requeue(s, now_ms); /* LEAVE MATCH: both back in the queue */
+            requeue(s, now_ms); /* FIND NEW FOE: both back in the queue */
         } else {
             reply(s, TTT_ERR_WRONG_STATE, "WRONG_STATE");
         }
@@ -395,7 +395,7 @@ static void tick(local_server *s, long long now_ms)
         if (s->foe_at && now_ms >= s->foe_at) {
             s->foe_at = 0;
             if (s->foe_mode == LOCAL_FOE_LEAVES) {
-                requeue(s, now_ms);   /* the foe picked LEAVE MATCH: both back in line */
+                requeue(s, now_ms);   /* the foe picked FIND NEW FOE: both back in line */
                 break;
             }
             if (!ttt_set_over(&s->set)) {

@@ -15,8 +15,8 @@
  * and whoever ran out sees their clock bar shatter. For TTT_ROUND_END_MS
  * the final board shows, then a
  * panel opens over it: who won the round (their name and side), this
- * match's wins / losses / draws, and REMATCH + LEAVE MATCH (only LEAVE
- * MATCH once the match is over).
+ * match's wins / losses / draws, and REMATCH + FIND NEW FOE (only FIND
+ * NEW FOE once the match is over).
  */
 #ifndef TTT_GAME_H
 #define TTT_GAME_H

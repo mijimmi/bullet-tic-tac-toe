@@ -35,7 +35,7 @@ typedef struct local_server local_server;
 typedef enum {
     LOCAL_FOE_INSTANT = 0, /* accepts a rematch the moment you do */
     LOCAL_FOE_SLOW,        /* accepts a rematch LOCAL_FOE_THINK_MS into the choice */
-    LOCAL_FOE_LEAVES,      /* picks LEAVE MATCH LOCAL_FOE_THINK_MS into the choice */
+    LOCAL_FOE_LEAVES,      /* picks FIND NEW FOE LOCAL_FOE_THINK_MS into the choice */
     LOCAL_FOE_DROPS        /* disconnects LOCAL_FOE_THINK_MS into a round: you win by FORFEIT */
 } local_foe;
 #define LOCAL_FOE_THINK_MS 3000
