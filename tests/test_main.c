@@ -471,13 +471,23 @@ static int same_stats(const player_stats *x, const player_stats *y)
            x->best_streak == y->best_streak;
 }
 
-/* The store is global and never shrinks, so each check uses its own nicks. */
+/* Deletes the stats file and players_save's temp file, if either is there. */
+static void remove_stats_files(const char *path)
+{
+    char tmp[64];
+    remove(path);
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    remove(tmp);
+}
+
 static void test_players(void)
 {
     const char *path = "ttt_test_stats.txt";
     player_stats *a, *b, *c;
     FILE *f;
     int delta;
+
+    remove_stats_files(path);   /* left over from a run that failed midway */
 
     /* New player: 1200, everything else 0. Found again by nick, same slot. */
     CHECK(players_find("pl_alice") == NULL);
@@ -517,6 +527,11 @@ static void test_players(void)
     CHECK(b->wins == 1 && b->streak == 1 && b->best_streak == 1 && a->losses == 1);
     CHECK(a->rating + b->rating == 2400);
 
+    /* A missing player changes nothing. */
+    CHECK(players_record_round(a, NULL, TTT_SCORE_WIN) == 0);
+    CHECK(players_record_round(NULL, b, TTT_SCORE_WIN) == 0);
+    CHECK(a->rating + b->rating == 2400 && a->wins == 2);
+
     /* Save, scramble memory, load: back to what was saved. */
     a->streak = 1;   /* a streak in progress should survive the restart */
     a->wins++;
@@ -530,7 +545,6 @@ static void test_players(void)
         CHECK(same_stats(b, &saved_b));
     }
 
-    /* Bad lines are skipped, good ones in the same file still load. */
     f = fopen(path, "w");
     CHECK(f != NULL);
     if (f) {
@@ -540,6 +554,9 @@ static void test_players(void)
         fputs("pl_erin 1200 -1 0 0 0 0\n", f);      /* negative count    */
         fputs("pl_fay 1200 0 0 0 0 0 7\n", f);      /* one field too many */
         fputs("pl_gus 1200 3 0 0 3 1\n", f);        /* streak > best     */
+        /* Over TTT_MAX_LINE: its tail looks like a valid line but must not load. */
+        fprintf(f, "pl_head%*s pl_tail 1200 0 0 0 0 0\n", TTT_MAX_LINE, "");
+        fputs("pl_hank 1250 1 0 0 1 1\n", f);       /* still read after it */
         fclose(f);
     }
     CHECK(players_load(path) == 0);
@@ -548,9 +565,10 @@ static void test_players(void)
           c->streak == 2 && c->best_streak == 3);
     CHECK(players_find("pl_dave") == NULL && players_find("pl_erin") == NULL &&
           players_find("pl_fay") == NULL && players_find("pl_gus") == NULL);
-    remove(path);
+    CHECK(players_find("pl_head") == NULL && players_find("pl_tail") == NULL);
+    CHECK(players_find("pl_hank") != NULL && players_find("pl_hank")->rating == 1250);
+    remove_stats_files(path);
 
-    /* No file yet is fine; no path means memory only, nothing touched. */
     CHECK(players_load(path) == 0);
     CHECK(players_load(NULL) == 0 && players_load("") == 0);
     CHECK(players_save(NULL) == 0 && players_save("") == 0);
