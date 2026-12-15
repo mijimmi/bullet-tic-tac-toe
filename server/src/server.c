@@ -162,12 +162,12 @@ static int find_by_nick(const char *nick, int except_id)
     return -1;
 }
 
-/* This player's stats. Only if players.c can't hand any out (its table is
- * full) does someone look like a new player, so the rest still works. */
+/* This player's stats, read-only: a login or STATS check must not create a
+ * permanent entry. Not found (or never played) looks like a fresh player. */
 static player_stats stats_of(const char *nick)
 {
     player_stats fresh;
-    player_stats *p = players_get_or_create(nick);
+    player_stats *p = players_find(nick);
     if (p)
         return *p;
     memset(&fresh, 0, sizeof fresh);
@@ -260,24 +260,21 @@ static void cmd_ready(int id)              { send_error(id, TTT_ERR_SERVER, "SER
 static void cmd_rematch(int id)            { send_error(id, TTT_ERR_SERVER, "SERVER_ERROR not implemented yet"); }
 static void cmd_move(int id, const char *a){ (void)a; send_error(id, TTT_ERR_SERVER, "SERVER_ERROR not implemented yet"); }
 
-/* STATS [nick]: yours without an argument. A nick nobody has played under
- * (or an invalid one) gets 410, like the local referee does. */
+/* STATS [nick]: Someone logged in who has no games recorded yet gets fresh numbers; 
+ * a nick that's neither saved nor online (or an invalid one) gets 410, 
+ * like the local referee does. */
 static void cmd_stats(int id, const char *nick)
 {
     player_stats st;
-    const player_stats *p;
 
-    if (!nick[0]) {
-        st = stats_of(clients[id].nick);
-        send_stats(id, TTT_OK_STATS, "STATS", &st);
-        return;
-    }
-    p = players_find(nick);
-    if (!p) {
+    if (!nick[0])
+        nick = clients[id].nick;
+    else if (!players_find(nick) && find_by_nick(nick, -1) < 0) {
         send_error(id, TTT_ERR_BAD_NICK, "BAD_NICK");
         return;
     }
-    send_stats(id, TTT_OK_STATS, "STATS", p);
+    st = stats_of(nick);
+    send_stats(id, TTT_OK_STATS, "STATS", &st);
 }
 
 /* One complete line from a client, without the "\n" (or "\r\n"). Checks in
@@ -464,17 +461,22 @@ static long long ms_until_next_deadline(void)
 int server_run(const server_config *cfg)
 {
     ttt_socket listener, udp;
+    const char *save_path = cfg->stats_path;   /* NULL: don't save this run */
     int i;
 
     for (i = 0; i < TTT_MAX_CLIENTS; i++)
         clients[i].sock = TTT_INVALID_SOCKET;
     srand((unsigned)ttt_now_ms());   /* a different coin flip every run */
 
-    /* Saved stats, if any. Unreadable is not fatal: everyone starts fresh. */
-    if (players_load(cfg->stats_path) != 0)
-        server_log("warning: can't read stats file '%s', starting fresh", cfg->stats_path);
-    else if (cfg->stats_path && cfg->stats_path[0])
-        server_log("stats file: %s", cfg->stats_path);
+    /* Saved stats, if any. A failed load may have read only part of the
+     * file, so never save over it this run: keep stats in memory only. */
+    if (players_load(save_path) != 0) {
+        server_log("warning: couldn't load all of '%s'; not saving stats this run, so it "
+                   "isn't overwritten",
+                   save_path);
+        save_path = NULL;
+    } else if (save_path && save_path[0])
+        server_log("stats file: %s", save_path);
     else
         server_log("stats kept in memory only");
 
@@ -557,8 +559,9 @@ int server_run(const server_config *cfg)
         matchmaker_tick(ttt_now_ms(), on_pair, NULL);
 
         /* Later steps: tick game clocks and the ready/rematch deadlines.
-         * When a round ends: delta = players_record_round(winner-or-X, other,
-         * score) for 240 RESULT, then players_save(cfg->stats_path). */
+         * When a round ends: players_get_or_create both nicks, then delta =
+         * players_record_round(winner-or-X, other, score) for 240 RESULT,
+         * then players_save(save_path). */
     }
 
     if (udp != TTT_INVALID_SOCKET)
