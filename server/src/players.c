@@ -6,7 +6,8 @@
 
 #include "rating.h"
 
-/* Every nickname seen since startup (or in the loaded file). Players are never removed, so a pointer handed out stays valid for the server's lifetime. */
+/* Every nickname seen since startup (or in the loaded file). Players are never
+ * removed, so a pointer handed out stays valid for the server's lifetime. */
 static player_stats players[TTT_MAX_PLAYERS];
 static int          player_n;
 
@@ -82,7 +83,8 @@ int players_load(const char *path)
         char extra;
         size_t len = strlen(line);
 
-        /* Longer than the buffer: drop the rest of it too, so its tail isn't read as a line of its own. No valid line is that long anyway. */
+        /* Longer than the buffer: drop the rest of it too, so its tail isn't
+         * read as a line of its own. No valid line is that long anyway. */
         if (len > 0 && line[len - 1] != '\n' && !feof(f)) {
             int ch;
             while ((ch = fgetc(f)) != '\n' && ch != EOF)
@@ -120,7 +122,8 @@ int players_save(const char *path)
     if (!path || !path[0])
         return 0;   /* in-memory only */
 
-    /* Write a temporary file and swap it in, so a crash mid-write can't leave a half-written stats file behind. */
+    /* Write a temporary file and swap it in, so a crash mid-write can't
+     * leave a half-written stats file behind. */
     tmp = malloc(strlen(path) + sizeof ".tmp");
     if (!tmp)
         return -1;
