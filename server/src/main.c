@@ -17,7 +17,7 @@ static void usage(const char *prog)
             "usage: %s [--port N] [--name NAME] [--stats FILE]\n"
             "  --port   TCP port for games (default %d)\n"
             "  --name   name shown to clients (default \"ttt-server\")\n"
-            "  --stats  stats file (default \"stats.txt\")\n",
+            "  --stats  stats file (default \"stats.txt\"; \"\" = memory only)\n",
             prog, TTT_DEFAULT_TCP_PORT);
 }
 
