@@ -22,12 +22,14 @@ typedef struct {
 } player_stats;
 
 /* Loading adds to (or overwrites) what's in memory; bad lines are skipped.
- * Both return 0 on success (a missing file is fine) and -1 on an I/O error. */
+ * Both return 0 on success (a missing file is fine) and -1 on an I/O error.
+ * Load also returns -1 if the file has more players than the table holds. */
 int           players_load(const char *path);
 int           players_save(const char *path);
 
 /* NULL if nick is invalid or (get_or_create) the table is full. New players
- * start at TTT_RATING_START with everything else 0. */
+ * start at TTT_RATING_START with everything else 0. Create only to record a
+ * round; just looking someone up (LOGIN, STATS) uses players_find. */
 player_stats *players_get_or_create(const char *nick);
 player_stats *players_find(const char *nick);
 
