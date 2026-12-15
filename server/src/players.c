@@ -1,12 +1,24 @@
 #include "players.h"
 
+#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+  #define WIN32_LEAN_AND_MEAN
+  #include <windows.h>   /* MoveFileExA */
+#endif
+
 #include "rating.h"
 
-/* Every nickname seen since startup (or in the loaded file). Players are never
+/* A loaded rating outside this is corrupt: Elo never gets near either end. */
+#define RATING_MIN 0
+#define RATING_MAX 9999
+
+/* Everyone in the loaded file or with a recorded round. Players are never
  * removed, so a pointer handed out stays valid for the server's lifetime. */
 static player_stats players[TTT_MAX_PLAYERS];
 static int          player_n;
@@ -66,21 +78,42 @@ int players_record_round(player_stats *a, player_stats *b, double score_a)
     return delta;
 }
 
+/* Reads one number from *s into *out and moves *s past it. 0 if there's no
+ * number there, or it's outside [lo, hi] (strtol, unlike %d, reports overflow). */
+static int read_int(char **s, long lo, long hi, int *out)
+{
+    char *end;
+    long v;
+
+    errno = 0;
+    v = strtol(*s, &end, 10);
+    if (end == *s || errno == ERANGE || v < lo || v > hi)
+        return 0;
+    *s = end;
+    *out = (int)v;
+    return 1;
+}
+
 int players_load(const char *path)
 {
     char line[TTT_MAX_LINE];
     FILE *f;
+    int full = 0;   /* a valid line didn't fit in the table */
 
     if (!path || !path[0])
         return 0;   /* in-memory only */
     f = fopen(path, "r");
     if (!f)
-        return 0;   /* first run: no file yet */
+        /* No file yet is fine. Anything else (EACCES, EMFILE, a lock) must
+         * not look like success: the caller would think it loaded, and the
+         * next save would overwrite a file we never actually read. */
+        return errno == ENOENT ? 0 : -1;
 
     while (fgets(line, sizeof line, f)) {
         char nick[TTT_MAX_LINE];
         player_stats v, *p;
-        char extra;
+        char *s;
+        int n;
         size_t len = strlen(line);
 
         /* Longer than the buffer: drop the rest of it too, so its tail isn't
@@ -92,20 +125,30 @@ int players_load(const char *path)
             continue;
         }
 
-        /* Exactly seven fields, sane numbers, a valid nick; else skip it. */
-        if (sscanf(line, "%255s %d %d %d %d %d %d %c", nick, &v.rating, &v.wins, &v.losses,
-                   &v.draws, &v.streak, &v.best_streak, &extra) != 7)
+        /* A nick, then six numbers in range, then nothing; else skip it. */
+        if (sscanf(line, "%255s%n", nick, &n) != 1)
             continue;
-        if (v.wins < 0 || v.losses < 0 || v.draws < 0 || v.streak < 0 ||
-            v.best_streak < v.streak)
+        s = line + n;
+        if (!read_int(&s, RATING_MIN, RATING_MAX, &v.rating) ||
+            !read_int(&s, 0, INT_MAX, &v.wins) || !read_int(&s, 0, INT_MAX, &v.losses) ||
+            !read_int(&s, 0, INT_MAX, &v.draws) || !read_int(&s, 0, INT_MAX, &v.streak) ||
+            !read_int(&s, v.streak, INT_MAX, &v.best_streak))   /* best >= streak */
+            continue;
+        while (isspace((unsigned char)*s))
+            s++;
+        if (*s)
+            continue;   /* something after the seventh field */
+        if (!ttt_nick_is_valid(nick))
             continue;
         p = players_get_or_create(nick);
-        if (!p)
-            continue;   /* bad nick, or the table is full */
+        if (!p) {
+            full = 1;   /* saving now would drop this player: report it */
+            continue;
+        }
         strcpy(v.nick, p->nick);
         *p = v;
     }
-    if (ferror(f)) {
+    if (ferror(f) || full) {
         fclose(f);
         return -1;
     }
@@ -145,9 +188,12 @@ int players_save(const char *path)
         goto done;
     }
 #ifdef _WIN32
-    remove(path);   /* Windows' rename() won't replace an existing file */
+    /* Windows' rename() won't replace a file; this does, in one step. */
+    ok = MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+    ok = rename(tmp, path) == 0;
 #endif
-    if (rename(tmp, path) != 0) {
+    if (!ok) {
         remove(tmp);
         goto done;
     }
