@@ -19,14 +19,18 @@ typedef struct {
 
 /* The team first, then everything we used. First names are alphabetical in each section. */
 static const credit LIST[] = {
-    { "GAME DESIGN AND PROGRAMMING", "Jason S. Mahinay",        "awesomeFBK", "Board, rules, round clocks, rating" },
+    { "GAME DESIGN AND PROGRAMMING", "Jason S. Mahinay",        "awesomeFBK", "Game rules, rounds and clocks\n"
+                                                                           "Game screen and rating system" },
     { "GAME FX, ART AND DESIGN",     "Jimmy Eleazar Mijares",   "mijimmi",    "Character art in Clip Studio Paint\n"
                                                                            "Pixel art in Aseprite\n"
                                                                            "Music and SFX selection" },
-    { "SERVER & NETWORKING",         "Arnine Conejos",          "arninee",    "Player stats, save file, tests" },
-    { NULL,                          "Christian James Bayadog", "4Chronosx",  "Networking, protocol, matchmaking" },
+    { "SERVER & NETWORKING",         "Arnine Conejos",          "arninee",    "Player stats and win streaks\n"
+                                                                           "Saving and loading records" },
+    { NULL,                          "Christian James Bayadog", "4Chronosx",  "Game server and matchmaking\n"
+                                                                           "Message protocol and LAN discovery" },
     { NULL,                          "Kyle Lee",                "Leh0000",    NULL },
-    { NULL,                          "Warren Joseph Duterte",   "DripHard",   "Client networking, server discovery" },
+    { NULL,                          "Warren Joseph Duterte",   "DripHard",   "Connecting the game to the server\n"
+                                                                           "Finding servers on the network" },
     /* Every file and its link: assets/CREDITS.md. */
     { "FONTS",                       "Born2bSporty FS",         "Haley Wakamatsu", "UkiyoMoji Fonts, FontStruct" },
     { NULL,                          "monogram",                "Vinicius Menezio", "datagoblin.itch.io" },
