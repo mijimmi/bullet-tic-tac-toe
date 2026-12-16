@@ -11,7 +11,7 @@
  *                                           (see net/local_server.h)
  *
  * Keys: F11 borderless fullscreen, F2 color filter on/off, Esc leaves the
- * matchmaking queue.
+ * matchmaking queue or closes the credits.
  *
  * Dev aids (environment variables):
  *   TTT_FILTER=0            start with the color filter off
@@ -40,6 +40,8 @@
 #include "raylib.h"
 #include "rlgl.h"
 
+#include "audio/music.h"
+#include "audio/sfx.h"
 #include "gfx/backdrop.h"
 #include "scenes/intro.h"
 #include "scenes/game.h"
@@ -188,6 +190,7 @@ int main(int argc, char **argv)
     /* Assets are copied next to the executable by CMake. */
     ChangeDirectory(GetApplicationDirectory());
 
+    sfx_load();
     title_load(&title);
     pieces_load();
     lightning_init();
@@ -501,6 +504,23 @@ int main(int argc, char **argv)
             break;
         }
 
+        /* The menu's music comes in once the logo has landed, muffled behind
+         * the credits. The match's starts with the first board and plays on
+         * through the rematches. Silence for the first match-found screen,
+         * and while an alert is up. */
+        {
+            music_kind want = MUSIC_NONE;
+            if (alert.kind != ALERT_NONE)
+                want = MUSIC_NONE;
+            else if (current == SCENE_QUEUE || (current == SCENE_LOGIN && playing_out))
+                want = MUSIC_QUEUE;
+            else if (current == SCENE_LOGIN && title.time >= 1.0f)
+                want = MUSIC_MENU;
+            else if (current == SCENE_GAME || (current == SCENE_MATCH && mf.round > 1))
+                want = MUSIC_MATCH;
+            music_update(want, title.credits.open, dt);
+        }
+
         /* Your side owns the backdrop from the coin flip into the game. */
         {
             /* Your side's color takes the backdrop on the match-found screen and
@@ -586,6 +606,8 @@ int main(int argc, char **argv)
     pieces_unload();
     ui_font_unload();
     ui_icons_unload();
+    music_unload();
+    sfx_unload();
     game_unload();
     net_client_destroy(net);
     local_server_destroy(local);

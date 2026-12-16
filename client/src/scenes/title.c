@@ -3,6 +3,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "audio/sfx.h"
 #include "gfx/backdrop.h"
 #include "gfx/ui.h"
 #include "rlgl.h"
@@ -34,6 +35,9 @@
 #define BUTTON_Y    592.0f
 #define BUTTON_H    58.0f
 #define PLAY_SIZE   44.0f    /* header font size on the Play button */
+#define CREDITS_W   108.0f
+#define CREDITS_H   36.0f
+#define CREDITS_GAP 15.0f    /* from the window's bottom right corner */
 
 /* ---- Intro timing (seconds) ----------------------------------------------- */
 
@@ -88,6 +92,12 @@ static int is_nick_char(int ch)
 {
     return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
            (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
+}
+
+/* A key on the name box, each a little different; deleting sounds duller. */
+static void key_sound(float pitch)
+{
+    sfx_play_at(SFX_TYPE, 1.0f, pitch * (float)GetRandomValue(92, 108) / 100.0f);
 }
 
 static void say(title_scene *t, const char *message, int shake)
@@ -320,12 +330,29 @@ static void build_rigs(title_scene *t)
     rig_add(s, (Vector2){ 190, 1220 }, (Vector2){ 240, 1000 }, 150, 1.0f, 0.28f, 24, 6);   /* dangling foot */
 }
 
+/* The logo's sounds, as each word lands: TICK is cut, TOCK is smashed, and
+ * FOES gets both at once, deeper. */
+static void logo_sounds(float before, float now)
+{
+    static const struct { float at; sfx_id id; float volume, pitch; } HITS[] = {
+        { TICK_AT + WORD_SLAM,         SFX_SLASH, 1.0f, 1.0f },
+        { TOCK_AT + WORD_SLAM,         SFX_SMASH, 0.8f, 1.1f },
+        { FOES_AT + WORD_SLAM - 0.05f, SFX_SLASH, 1.0f, 0.85f },   /* the blade gets there with the hammer */
+        { FOES_AT + WORD_SLAM,         SFX_SMASH, 1.0f, 0.8f },
+    };
+    int i;
+    for (i = 0; i < (int)(sizeof HITS / sizeof HITS[0]); i++)
+        if (before < HITS[i].at && now >= HITS[i].at)
+            sfx_play_at(HITS[i].id, HITS[i].volume, HITS[i].pitch);
+}
+
 void title_animate(title_scene *t, float dt)
 {
     Rectangle k, sm;
     Vector2 shake;
 
     t->time += dt;
+    logo_sounds(t->time - dt, t->time);
     character_rects(t, &k, &sm);
     /* The logo slamming down shakes the screen; the shake jolts them too. */
     shake = impact_shake(t->time);
@@ -382,14 +409,14 @@ static void draw_name_field(const title_scene *t, float a)
     }
 
     if (t->message_time > 0.0f)
-        draw_text_centered(t->message, SCREEN_W / 2.0f, FIELD_Y + FIELD_H + 12.0f, 10.0f * 2, 2.0f,
+        draw_text_centered(t->message, SCREEN_W / 2.0f, FIELD_Y + FIELD_H + 16.0f, 15.0f, 0.0f,
                            fade(CORAL, a * clamp01(t->message_time * 3.0f)));
 }
 
 static void draw_play_button(const title_scene *t, float a)
 {
     int enabled = t->nick_len > 0;
-    int hover = enabled && CheckCollisionPointRec(GetMousePosition(), BUTTON);
+    int hover = enabled && !t->credits.open && CheckCollisionPointRec(GetMousePosition(), BUTTON);
     int down = hover && IsMouseButtonDown(MOUSE_BUTTON_LEFT);
     float lift = down ? 0.0f : (hover ? 3.0f : 1.5f);  /* button rises off its shadow */
     Rectangle b = { BUTTON.x + lift, BUTTON.y - lift, BUTTON.width, BUTTON.height };
@@ -413,6 +440,14 @@ static void draw_play_button(const title_scene *t, float a)
                        PLAY_SIZE, 6.0f, fade(INK, a));
     draw_font_centered(t->header_font, "PLAY", b.x + b.width / 2, b.y + (b.height - PLAY_SIZE) / 2,
                        PLAY_SIZE, 6.0f, fade(enabled ? CREAM : (Color){ 170, 160, 180, 255 }, a));
+}
+
+/* Bottom right of the window, which can be past the canvas. */
+static Rectangle credits_button(void)
+{
+    Rectangle v = backdrop_view();
+    return ui_snap_rect((Rectangle){ v.x + v.width - CREDITS_W - CREDITS_GAP, v.y + v.height - CREDITS_H - CREDITS_GAP,
+                                     CREDITS_W, CREDITS_H });
 }
 
 static void draw_panel(float a)
@@ -455,6 +490,7 @@ int title_update(title_scene *t, float dt)
     int ch, key;
     int play = 0;
     int typed_bad = 0;
+    float before = t->time;
 
     title_animate(t, dt);
     if (t->shake > 0.0f)
@@ -470,31 +506,52 @@ int title_update(title_scene *t, float dt)
         return 0;
     }
 
+    if (t->credits.open) {
+        credits_update(&t->credits, dt);
+        return 0;
+    }
+
+    /* The clock ticks as TICK and TOCK pulse (tick_tock_pulse). */
+    if (floorf(t->time) != floorf(before))
+        sfx_play((int)floorf(t->time) & 1 ? SFX_MENU_TOCK : SFX_MENU_TICK);
+
+    if (ui_pressed(credits_button())) {
+        credits_open(&t->credits);
+        return 0;
+    }
+
     while ((ch = GetCharPressed()) != 0) {
         if (!is_nick_char(ch))
             typed_bad = 1;
-        else if (t->nick_len < TTT_MAX_NICK)
+        else if (t->nick_len < TTT_MAX_NICK) {
             t->nick[t->nick_len++] = (char)ch;
+            key_sound(1.0f);
+        }
         else
             say(t, "16 characters max", 1);
     }
     if (typed_bad)
-        say(t, "Letters, numbers, _ and - only", 1);
+        say(t, "Letters, numbers, _ or -", 1);
 
     /* The key queue catches presses even when the key is released within
      * the same frame, which IsKeyPressed() can miss. */
     while ((key = GetKeyPressed()) != 0) {
         if (key == KEY_ENTER || key == KEY_KP_ENTER)
             play = 1;
-        else if (key == KEY_BACKSPACE && t->nick_len > 0)
+        else if (key == KEY_BACKSPACE && t->nick_len > 0) {
             t->nick[--t->nick_len] = '\0';
+            key_sound(0.8f);
+        }
     }
-    if (IsKeyPressedRepeat(KEY_BACKSPACE) && t->nick_len > 0)
+    if (IsKeyPressedRepeat(KEY_BACKSPACE) && t->nick_len > 0) {
         t->nick[--t->nick_len] = '\0';
+        key_sound(0.8f);
+    }
     if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(), BUTTON))
         play = 1;
 
-    if (CheckCollisionPointRec(GetMousePosition(), BUTTON) && t->nick_len > 0)
+    if ((CheckCollisionPointRec(GetMousePosition(), BUTTON) && t->nick_len > 0) ||
+        CheckCollisionPointRec(GetMousePosition(), credits_button()))
         SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
     else if (CheckCollisionPointRec(GetMousePosition(), FIELD))
         SetMouseCursor(MOUSE_CURSOR_IBEAM);
@@ -505,8 +562,10 @@ int title_update(title_scene *t, float dt)
         say(t, "Type a name first", 1);
         play = 0;
     }
-    if (play)
+    if (play) {
         SetMouseCursor(MOUSE_CURSOR_DEFAULT);
+        sfx_play(SFX_BUTTON);
+    }
     return play;
 }
 
@@ -530,5 +589,8 @@ void title_draw(const title_scene *t)
         draw_panel(ui);
         draw_name_field(t, ui);
         draw_play_button(t, ui);
+        if (!t->credits.open)
+            ui_button(credits_button(), "CREDITS", ui_font(), 15.0f, NULL, PLUM, CORAL, ui);
     }
+    credits_draw(&t->credits);
 }

@@ -14,10 +14,12 @@ endif()
 
 # Headers in include/, sources in src/, both grouped the same way:
 #   scenes/  one screen each       gfx/  drawing and effects       net/  sockets
+#   audio/   sound effects and music
 # Include them by group: #include "gfx/backdrop.h".
 add_executable(ttt_client
     src/main.c                # window, scene switching, input
     src/scenes/title.c        # title screen: logo, characters, nickname, Play
+    src/scenes/credits.c      # the team, over the title (CREDITS button)
     src/scenes/intro.c        # X slash + O smash: the opening, and the Play transition
     src/scenes/queue.c        # "finding a foe": your stats, LEAVE
     src/scenes/match_found.c  # "match found" / "round N": both players, X/O coin flip, READY
@@ -32,6 +34,8 @@ add_executable(ttt_client
     src/gfx/ui.c              # shared menu look: palette, pixel icons, buttons
     src/gfx/stats.c           # streak / wins / draws / losses row
     src/gfx/pieces.c          # board + X / O art (placeholders until the PNGs exist)
+    src/audio/sfx.c           # sound effects and how loud each one plays
+    src/audio/music.c         # menu, queue and match music: the track list, fades
     src/net/net_client.c      # discovery + TCP (never includes raylib.h)
     src/net/profile.c         # your rating, wins, losses, streak from the server
     src/net/local_server.c    # --local: a stand-in server for testing alone (no raylib)

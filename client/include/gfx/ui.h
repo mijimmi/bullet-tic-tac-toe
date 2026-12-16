@@ -89,6 +89,8 @@ void ui_panel(Rectangle r, float alpha);
  * it's clicked. */
 /* 1 the frame the mouse is released over r (after pressing it anywhere). */
 int ui_clicked(Rectangle r);
+/* The same for a button that does something: it also makes the button sound. */
+int ui_pressed(Rectangle r);
 
 int ui_button(Rectangle r, const char *label, Font font, float size, const ui_icon *icon,
               Color top, Color bottom, float alpha);

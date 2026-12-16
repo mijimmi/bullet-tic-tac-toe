@@ -7,6 +7,7 @@
 #include "raylib.h"
 #include "rlgl.h"
 
+#include "audio/sfx.h"
 #include "gfx/backdrop.h"
 #include "gfx/lightning.h"
 #include "gfx/stats.h"
@@ -96,6 +97,8 @@ int match_found_start(match_found *m, const char *text)
         at += roll * powf(1.22f, (float)i) / total;
         m->flip_end[i] = at;
     }
+    if (m->round == 1)   /* later rounds are against the same foe */
+        sfx_play(SFX_MATCH_FOUND);
     return 1;
 }
 
@@ -106,16 +109,28 @@ int match_found_update(match_found *m, float dt, int *auto_ready)
     float before = m->time, land = land_time(m);
 
     m->time += dt;
-    /* A strike as your side breaks through (the landing itself stays quiet). */
+    if (before < ROLL_START && m->time >= ROLL_START)
+        sfx_play(SFX_COIN_FLIP);
+    if (before < land && m->time >= land)
+        sfx_play(SFX_COIN_LAND);
+    /* A strike as your side breaks through (none on the landing itself). */
     if (before < land + SURGE_DELAY + STRUGGLE && m->time >= land + SURGE_DELAY + STRUGGLE)
         lightning_strike();
 
-    if (ui_clicked(ui_checkbox_rect(auto_box(), AUTO_LABEL, AUTO_SIZE)))
+    /* The last three seconds to ready up tick by, while the bar is red. */
+    if (!(m->you_ready && m->foe_ready)) {
+        int s;
+        for (s = 1; s <= 3; s++)
+            if (before < TTT_READY_MS / 1000.0f - (float)s && m->time >= TTT_READY_MS / 1000.0f - (float)s)
+                sfx_play(SFX_TICK);
+    }
+
+    if (ui_pressed(ui_checkbox_rect(auto_box(), AUTO_LABEL, AUTO_SIZE)))
         *auto_ready = !*auto_ready;
 
     /* AUTO-READY waits for your color to finish taking the screen over. */
     if (landed(m) && !m->you_ready &&
-        ((*auto_ready && m->time >= land + SURGE_DELAY + STRUGGLE + SURGE) || ui_clicked(READY_BTN))) {
+        ((*auto_ready && m->time >= land + SURGE_DELAY + STRUGGLE + SURGE) || ui_pressed(READY_BTN))) {
         m->you_ready = 1;
         return 1;
     }
