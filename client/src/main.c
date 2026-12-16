@@ -124,6 +124,29 @@ static void send_line(net_client *net, local_server *local, const char *line)
         net_client_send(net, line);
 }
 
+/* How long finding the server by broadcast may take before we give up. */
+#define DISCOVER_TIMEOUT_MS 5000
+
+/* Starts a connection: to host:port when --server gave one, else to whatever
+ * answers the discovery broadcast. Discovery blocks the window for up to
+ * DISCOVER_TIMEOUT_MS, so this is only called when Play is pressed. Returns 0
+ * if the connect started (net_client_poll reports it failing later). */
+static int connect_to_server(net_client *net, const char *host, int port)
+{
+    char found[64];
+    int found_port;
+
+    if (!net)
+        return -1;
+    if (!host[0]) {
+        if (net_client_discover(found, sizeof found, &found_port, DISCOVER_TIMEOUT_MS) != 0)
+            return -1;
+        host = found;
+        port = found_port;
+    }
+    return net_client_connect(net, host, port);
+}
+
 int main(int argc, char **argv)
 {
     scene current = SCENE_INTRO;
@@ -151,6 +174,9 @@ int main(int argc, char **argv)
     alert_scene alert;            /* "disconnected" / "left", over the scene */
     net_message held;             /* a MATCH that came while the alert was just up */
     int has_held = 0;
+    char server_host[64] = "";   /* --server HOST:PORT; empty = find it by broadcast */
+    int  server_port = TTT_DEFAULT_TCP_PORT;
+    int  net_started = 0;        /* connect_to_server() ran for this net_client */
     local_foe foe_mode = LOCAL_FOE_INSTANT;
 
     if (snap_env) {
@@ -174,7 +200,20 @@ int main(int argc, char **argv)
                 printf("%s sprites to %s\n", ok ? "wrote" : "couldn't write", argv[i + 1]);
                 return ok ? 0 : 1;
             }
-            /* TODO(client): parse --server HOST:PORT */
+            if (strcmp(argv[i], "--server") == 0 && i + 1 < argc) {
+                const char *arg = argv[++i];
+                const char *colon = strrchr(arg, ':');
+                size_t hl = colon ? (size_t)(colon - arg) : strlen(arg);
+                int p = colon ? atoi(colon + 1) : TTT_DEFAULT_TCP_PORT;
+
+                if (hl == 0 || hl >= sizeof server_host || p < 1 || p > 65535) {
+                    fprintf(stderr, "usage: ttt_client [--server HOST:PORT]\n");
+                    return 1;
+                }
+                memcpy(server_host, arg, hl);
+                server_host[hl] = '\0';
+                server_port = p;
+            }
         }
     }
 
@@ -277,6 +316,14 @@ int main(int argc, char **argv)
 
                 switch (msg.code) {
                 case TTT_EV_MATCH:
+                    /* A foe was already waiting, so the pairing came under the
+                     * Play animation, before the queue screen is up: keep it
+                     * until we get there. */
+                    if (current == SCENE_LOGIN && playing_out) {
+                        held = msg;
+                        has_held = 1;
+                        break;
+                    }
                     /* Just after a foe left: let the alert be read first. */
                     if (alert.kind != ALERT_NONE && alert.kind != ALERT_YOU_DROPPED && alert.time < 2.0f) {
                         held = msg;
@@ -375,10 +422,13 @@ int main(int argc, char **argv)
             /* We lost the server. Out there it counts as leaving (a forfeit
              * mid-round); here, say so and start over from the title. */
             if (dropped) {
-                if (current == SCENE_QUEUE || current == SCENE_MATCH || current == SCENE_GAME) {
+                /* playing_out: Play was pressed and the connect failed under the intro. */
+                if (current == SCENE_QUEUE || current == SCENE_MATCH || current == SCENE_GAME ||
+                    (current == SCENE_LOGIN && playing_out)) {
                     alert_open(&alert, ALERT_YOU_DROPPED, NULL);
                     alert.mid_round = current == SCENE_GAME && !game.over;
                 }
+                playing_out = 0;
                 if (local) {   /* a fresh referee, like a fresh connection */
                     local_server_destroy(local);
                     local = local_server_create((unsigned)time(NULL));
@@ -386,7 +436,7 @@ int main(int argc, char **argv)
                 } else {
                     net_client_destroy(net);
                     net = net_client_create();
-                    /* TODO(networking): reconnect here like at startup. */
+                    net_started = 0;   /* the next Play connects again */
                 }
                 logged_in_as[0] = '\0';
                 has_held = 0;
@@ -406,6 +456,7 @@ int main(int argc, char **argv)
                     send_line(net, local, "LEAVE");   /* out of the queue */
                 alert.kind = ALERT_NONE;
                 has_held = 0;
+                playing_out = 0;
                 current = SCENE_LOGIN;
                 whiteout = 0.6f;
             }
@@ -433,8 +484,6 @@ int main(int argc, char **argv)
                     strcpy(title.nick, "Tester");
                     title.nick_len = (int)strlen(title.nick);
                 }
-                /* TODO(networking): these only go out once net_client
-                 * connects (discovery + connect happen before this). */
                 /* Back from the queue with a different name: the server takes
                  * LOGIN only once per connection, so close it (the server
                  * sees the disconnect) and start a fresh one for the new name.
@@ -443,9 +492,20 @@ int main(int argc, char **argv)
                     if (!local) {   /* the local referee takes a new LOGIN from the lobby */
                         net_client_destroy(net);
                         net = net_client_create();
-                        /* TODO(networking): reconnect here like at startup. */
+                        net_started = 0;
                     }
                     logged_in_as[0] = '\0';
+                }
+                /* First Play, or after a drop / name change: find the server and
+                 * connect. LOGIN and JOIN are queued and go out once it's up. */
+                if (!local && !net_started) {
+                    net_started = 1;
+                    if (connect_to_server(net, server_host, server_port) != 0 && !autoplay) {
+                        net_started = 0;   /* try again on the next Play */
+                        alert_open(&alert, ALERT_YOU_DROPPED, NULL);
+                        alert.mid_round = 0;
+                        break;             /* stay on the title */
+                    }
                 }
                 if (!logged_in_as[0]) {
                     profile_reset(&profile, title.nick);
