@@ -21,7 +21,8 @@ typedef struct {
 static const credit LIST[] = {
     { "GAME DESIGN AND PROGRAMMING", "Jason S. Mahinay",        "awesomeFBK", "Board, rules, round clocks, rating" },
     { "GAME FX, ART AND DESIGN",     "Jimmy Eleazar Mijares",   "mijimmi",    "Character art in Clip Studio Paint\n"
-                                                                           "Pixel art in Aseprite" },
+                                                                           "Pixel art in Aseprite\n"
+                                                                           "Music and SFX selection" },
     { "SERVER & NETWORKING",         "Arnine Conejos",          "arninee",    "Player stats, save file, tests" },
     { NULL,                          "Christian James Bayadog", "4Chronosx",  "Networking, protocol, matchmaking" },
     { NULL,                          "Kyle Lee",                "Leh0000",    NULL },
