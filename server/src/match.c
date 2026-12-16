@@ -2,28 +2,41 @@
 
 #include "protocol.h"
 
-void match_start(match *m, int id, int conn_x, int conn_o, long long now_ms)
+void match_init(match *m, int a, int b, int x_conn, long long now_ms)
 {
-    /* TODO(server): init board, both clocks = TTT_CLOCK_MS. */
-    (void)m; (void)id; (void)conn_x; (void)conn_o; (void)now_ms;
+    m->active = 1;
+    m->a = a;
+    m->b = b;
+    m->x_conn = x_conn;
+    m->o_conn = x_conn == a ? b : a;
+    m->round_no = 1;
+    ttt_set_init(&m->set);
+    m->deadline = now_ms + TTT_READY_MS;
 }
 
-int match_play(match *m, int conn, int cell, long long now_ms)
+void match_start_round(match *m, long long start_ms)
 {
-    /* TODO(server): charge elapsed time to mover, ttt_board_play(),
-     * check outcome, start the other clock. */
-    (void)m; (void)conn; (void)cell; (void)now_ms;
-    return TTT_MOVE_GAME_OVER;
+    ttt_round_start(&m->round, TTT_CLOCK_MS, start_ms);
 }
 
-int match_tick(match *m, long long now_ms)
+ttt_mark match_mark_of(const match *m, int conn)
 {
-    (void)m; (void)now_ms;
-    return 0;
+    return conn == m->x_conn ? TTT_X : TTT_O;
 }
 
-long long match_ms_until_timeout(const match *m, long long now_ms)
+int match_winner_conn(const match *m)
 {
-    (void)m; (void)now_ms;
-    return TTT_CLOCK_MS;
+    if (m->round.winner == TTT_X)
+        return m->x_conn;
+    if (m->round.winner == TTT_O)
+        return m->o_conn;
+    return -1;
+}
+
+int match_result_for_a(const match *m)
+{
+    int winner = match_winner_conn(m);
+    if (winner < 0)
+        return 0;
+    return winner == m->a ? 1 : -1;
 }

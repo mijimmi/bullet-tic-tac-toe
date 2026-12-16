@@ -11,6 +11,7 @@
 #endif
 
 #include "board.h"
+#include "match.h"
 #include "matchmaker.h"
 #include "net/local_server.h"
 #include "players.h"
@@ -213,7 +214,72 @@ static void test_matchmaker(void)
     matchmaker_enqueue(1, 1200, 0);
     matchmaker_enqueue(1, 1200, 0);
     CHECK(mm_tick_at(0).n == 0);
+
+    /* enqueue_front jumps the queue: the front player picks before whoever
+     * waited longest. Only 3, with 2 (gap 5) inside its window, would pick 2;
+     * 1 (gap 60, waited 2 s) would have picked 2 instead. */
     mm_reset();
+    matchmaker_enqueue(1, 1300, 0);
+    matchmaker_enqueue(2, 1240, 2000);
+    matchmaker_enqueue_front(3, 1235, 2000);
+    p = mm_tick_at(2000);
+    CHECK(p.n == 1 && mm_paired(&p, 2, 3));
+
+    /* Moving someone already queued to the front doesn't leave a copy behind. */
+    mm_reset();
+    matchmaker_enqueue(1, 1200, 0);
+    matchmaker_enqueue(2, 1200, 0);
+    matchmaker_enqueue_front(2, 1200, 0);
+    p = mm_tick_at(0);
+    CHECK(p.n == 1 && mm_paired(&p, 1, 2));
+    CHECK(mm_tick_at(1000).n == 0);
+    mm_reset();
+}
+
+/* ---- Match record (server/src/match.c) ----------------------------------------- */
+
+static void test_match(void)
+{
+    static const int DRAW[9] = { 0, 1, 2, 4, 3, 5, 7, 6, 8 };
+    match m;
+    ttt_round *r = &m.round;
+    int i;
+
+    match_init(&m, 3, 7, 7, 1000);   /* conn 7 plays X */
+    CHECK(m.active && m.a == 3 && m.b == 7 && m.x_conn == 7 && m.o_conn == 3);
+    CHECK(m.round_no == 1 && m.deadline == 1000 + TTT_READY_MS);
+    CHECK(m.set.wins_a == 0 && m.set.wins_b == 0 && m.set.draws == 0);
+    CHECK(match_mark_of(&m, 7) == TTT_X && match_mark_of(&m, 3) == TTT_O);
+
+    /* GET READY: the board is up, but X's clock only starts at start_ms. */
+    match_start_round(&m, 5000);
+    CHECK(r->board.turn == TTT_X && r->x_ms == TTT_CLOCK_MS && r->o_ms == TTT_CLOCK_MS);
+    CHECK(ttt_round_ms_left(r, TTT_X, 4000) == TTT_CLOCK_MS);
+    CHECK(ttt_round_ms_left(r, TTT_X, 6000) == TTT_CLOCK_MS - 1000);
+    CHECK(match_winner_conn(&m) == -1 && match_result_for_a(&m) == 0);   /* ongoing */
+
+    /* X (conn 7 = side b) takes the top row: side b wins the round. */
+    CHECK(ttt_round_move(r, TTT_X, 0, 5100) == TTT_MOVE_OK);
+    CHECK(ttt_round_move(r, TTT_O, 3, 5200) == TTT_MOVE_OK);
+    CHECK(ttt_round_move(r, TTT_X, 1, 5300) == TTT_MOVE_OK);
+    CHECK(ttt_round_move(r, TTT_O, 4, 5400) == TTT_MOVE_OK);
+    CHECK(ttt_round_move(r, TTT_X, 2, 5500) == TTT_MOVE_OK);
+    CHECK(match_winner_conn(&m) == 7 && match_result_for_a(&m) == -1);
+
+    /* A draw is nobody's round: the set score stays level. */
+    match_init(&m, 1, 2, 1, 0);
+    match_start_round(&m, 0);
+    for (i = 0; i < 9; i++)
+        CHECK(ttt_round_move(r, r->board.turn, DRAW[i], 100 * (i + 1)) == TTT_MOVE_OK);
+    CHECK(r->winner == TTT_EMPTY);
+    CHECK(match_winner_conn(&m) == -1 && match_result_for_a(&m) == 0);
+
+    /* X (conn 1 = side a) leaves: O wins by FORFEIT, side a loses the round. */
+    match_init(&m, 1, 2, 1, 0);
+    match_start_round(&m, 0);
+    ttt_round_forfeit(r, TTT_X, 100);
+    CHECK(r->end == TTT_END_FORFEIT && match_winner_conn(&m) == 2);
+    CHECK(match_result_for_a(&m) == -1);
 }
 
 /* ---- Board ------------------------------------------------------------------ */
@@ -826,6 +892,7 @@ int main(void)
     test_parse_command();
     test_nick_is_valid();
     test_matchmaker();
+    test_match();
     test_board_start();
     test_every_win_line();
     test_draw();

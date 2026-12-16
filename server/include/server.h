@@ -3,10 +3,13 @@
  *
  * Each pass of the loop:
  *   1. select() on the listen socket, the discovery UDP socket and every
- *      client socket; timeout = time until the nearest game clock expires.
+ *      client socket; timeout = time until the nearest bullet clock or
+ *      ready/rematch deadline (and at most 1 s).
  *   2. accept new connections, answer discovery datagrams.
  *   3. read from clients, split into lines, dispatch each command.
- *   4. tick matches (clock timeouts) and the matchmaker (pair players).
+ *   4. drop the clients that left (forfeits, re-queues).
+ *   5. run the matchmaker (pair players).
+ *   6. tick the ready checks and the bullet clocks.
  */
 #ifndef TTT_SERVER_H
 #define TTT_SERVER_H
