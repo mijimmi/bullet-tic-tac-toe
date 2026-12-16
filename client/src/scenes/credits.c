@@ -20,7 +20,8 @@ typedef struct {
 /* The team first, then everything we used. First names are alphabetical in each section. */
 static const credit LIST[] = {
     { "GAME DESIGN AND PROGRAMMING", "Jason S. Mahinay",        "awesomeFBK", "Board, rules, round clocks, rating" },
-    { "GAME FX, ART AND DESIGN",     "Jimmy Eleazar Mijares",   "mijimmi",    "Clip Studio Paint, Aseprite" },
+    { "GAME FX, ART AND DESIGN",     "Jimmy Eleazar Mijares",   "mijimmi",    "Aseprite - pixel art\n"
+                                                                           "Clip Studio Paint - character splash art" },
     { "SERVER & NETWORKING",         "Arnine Conejos",          "arninee",    "Player stats, save file, tests" },
     { NULL,                          "Christian James Bayadog", "4Chronosx",  "Networking, protocol, matchmaking" },
     { NULL,                          "Kyle Lee",                "Leh0000",    NULL },
