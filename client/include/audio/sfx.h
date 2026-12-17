@@ -33,6 +33,9 @@ typedef enum {
 void sfx_load(void);     /* opens the audio device too; after InitWindow */
 void sfx_unload(void);
 
+/* How loud all of them are, over the mix: 0 to 1. */
+void sfx_set_volume(float volume);
+
 void sfx_play(sfx_id id);
 /* At a fraction of its usual volume, and pitched (1 = as recorded). */
 void sfx_play_at(sfx_id id, float volume, float pitch);

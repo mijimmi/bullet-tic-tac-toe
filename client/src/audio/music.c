@@ -29,6 +29,7 @@ static music_kind playing;   /* what's loaded and going */
 static int   track;
 static int   last[MUSIC_KINDS];   /* the last track of each kind, + 1 */
 static float level;          /* 0..1, the fade */
+static float all_volume = 1.0f;
 
 static volatile float muffle;     /* 0 = clear, 1 = muffled */
 static float low[2][2];           /* the filter's memory: two passes, left and right */
@@ -80,6 +81,8 @@ static void start(music_kind kind)
     PlayMusicStream(music);
 }
 
+void music_set_volume(float volume) { all_volume = volume; }
+
 void music_unload(void)
 {
     if (playing != MUSIC_NONE && IsMusicValid(music)) {
@@ -106,6 +109,6 @@ void music_update(music_kind want, int muffled, float dt)
     level = fmaxf(0.0f, fminf(level, 1.0f));
     if (!IsMusicValid(music))
         return;
-    SetMusicVolume(music, level * powf(10.0f, (PLAY_LUFS + TRACKS[track].boost - TRACKS[track].lufs) / 20.0f));
+    SetMusicVolume(music, all_volume * level * powf(10.0f, (PLAY_LUFS + TRACKS[track].boost - TRACKS[track].lufs) / 20.0f));
     UpdateMusicStream(music);
 }

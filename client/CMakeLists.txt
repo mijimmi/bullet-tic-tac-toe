@@ -20,6 +20,7 @@ add_executable(ttt_client
     src/main.c                # window, scene switching, input
     src/scenes/title.c        # title screen: logo, characters, nickname, Play
     src/scenes/credits.c      # the team, over the title (CREDITS button)
+    src/scenes/settings.c     # volume sliders, over the title (SETTINGS button)
     src/scenes/intro.c        # X slash + O smash: the opening, and the Play transition
     src/scenes/queue.c        # "finding a foe": your stats, LEAVE
     src/scenes/match_found.c  # "match found" / "round N": both players, X/O coin flip, READY

@@ -32,6 +32,7 @@ static const struct { const char *file; float volume; } SFX[SFX_COUNT] = {
 
 static Sound sounds[SFX_COUNT][VOICES];   /* [0] holds the samples, the rest share them */
 static int   next_voice[SFX_COUNT];
+static float all_volume = 1.0f;
 
 void sfx_load(void)
 {
@@ -64,6 +65,8 @@ void sfx_unload(void)
     CloseAudioDevice();
 }
 
+void sfx_set_volume(float volume) { all_volume = volume; }
+
 void sfx_play(sfx_id id) { sfx_play_at(id, 1.0f, 1.0f); }
 
 void sfx_play_at(sfx_id id, float volume, float pitch)
@@ -72,7 +75,7 @@ void sfx_play_at(sfx_id id, float volume, float pitch)
     if (!IsSoundValid(s))
         return;
     next_voice[id] = (next_voice[id] + 1) % VOICES;
-    SetSoundVolume(s, SFX[id].volume * volume);
+    SetSoundVolume(s, SFX[id].volume * volume * all_volume);
     SetSoundPitch(s, pitch);
     PlaySound(s);
 }

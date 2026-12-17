@@ -11,7 +11,7 @@
  *                                           (see net/local_server.h)
  *
  * Keys: F11 borderless fullscreen, F2 color filter on/off, Esc leaves the
- * matchmaking queue or closes the credits.
+ * matchmaking queue or closes the credits or settings.
  *
  * Dev aids (environment variables):
  *   TTT_FILTER=0            start with the color filter off
@@ -44,6 +44,7 @@
 #include "audio/sfx.h"
 #include "gfx/backdrop.h"
 #include "scenes/intro.h"
+#include "scenes/settings.h"
 #include "scenes/game.h"
 #include "scenes/match_found.h"
 #include "gfx/pieces.h"
@@ -276,6 +277,7 @@ int main(int argc, char **argv)
 
     set_window_icon();
     sfx_load();
+    settings_load();
     title_load(&title);
     pieces_load();
     lightning_init();

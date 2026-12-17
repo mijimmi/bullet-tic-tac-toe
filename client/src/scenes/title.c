@@ -5,6 +5,7 @@
 
 #include "audio/sfx.h"
 #include "gfx/backdrop.h"
+#include "gfx/pieces.h"
 #include "gfx/ui.h"
 #include "rlgl.h"
 
@@ -35,9 +36,9 @@
 #define BUTTON_Y    592.0f
 #define BUTTON_H    58.0f
 #define PLAY_SIZE   44.0f    /* header font size on the Play button */
-#define CREDITS_W   108.0f
-#define CREDITS_H   36.0f
-#define CREDITS_GAP 15.0f    /* from the window's bottom right corner */
+#define CORNER_W    120.0f   /* SETTINGS over CREDITS */
+#define CORNER_H    36.0f
+#define CORNER_GAP  15.0f    /* from the window's bottom right corner, and between them */
 
 /* ---- Intro timing (seconds) ----------------------------------------------- */
 
@@ -416,7 +417,7 @@ static void draw_name_field(const title_scene *t, float a)
 static void draw_play_button(const title_scene *t, float a)
 {
     int enabled = t->nick_len > 0;
-    int hover = enabled && !t->credits.open && CheckCollisionPointRec(GetMousePosition(), BUTTON);
+    int hover = enabled && !t->credits.open && !t->settings.open && CheckCollisionPointRec(GetMousePosition(), BUTTON);
     int down = hover && IsMouseButtonDown(MOUSE_BUTTON_LEFT);
     float lift = down ? 0.0f : (hover ? 3.0f : 1.5f);  /* button rises off its shadow */
     Rectangle b = { BUTTON.x + lift, BUTTON.y - lift, BUTTON.width, BUTTON.height };
@@ -446,8 +447,15 @@ static void draw_play_button(const title_scene *t, float a)
 static Rectangle credits_button(void)
 {
     Rectangle v = backdrop_view();
-    return ui_snap_rect((Rectangle){ v.x + v.width - CREDITS_W - CREDITS_GAP, v.y + v.height - CREDITS_H - CREDITS_GAP,
-                                     CREDITS_W, CREDITS_H });
+    return ui_snap_rect((Rectangle){ v.x + v.width - CORNER_W - CORNER_GAP, v.y + v.height - CORNER_H - CORNER_GAP,
+                                     CORNER_W, CORNER_H });
+}
+
+static Rectangle settings_button(void)
+{
+    Rectangle r = credits_button();
+    r.y -= CORNER_H + CORNER_GAP;
+    return r;
 }
 
 static void draw_panel(float a)
@@ -510,6 +518,10 @@ int title_update(title_scene *t, float dt)
         credits_update(&t->credits, dt);
         return 0;
     }
+    if (t->settings.open) {
+        settings_update(&t->settings, dt);
+        return 0;
+    }
 
     /* The clock ticks as TICK and TOCK pulse (tick_tock_pulse). */
     if (floorf(t->time) != floorf(before))
@@ -517,6 +529,10 @@ int title_update(title_scene *t, float dt)
 
     if (ui_pressed(credits_button())) {
         credits_open(&t->credits);
+        return 0;
+    }
+    if (ui_pressed(settings_button())) {
+        settings_open(&t->settings);
         return 0;
     }
 
@@ -551,7 +567,8 @@ int title_update(title_scene *t, float dt)
         play = 1;
 
     if ((CheckCollisionPointRec(GetMousePosition(), BUTTON) && t->nick_len > 0) ||
-        CheckCollisionPointRec(GetMousePosition(), credits_button()))
+        CheckCollisionPointRec(GetMousePosition(), credits_button()) ||
+        CheckCollisionPointRec(GetMousePosition(), settings_button()))
         SetMouseCursor(MOUSE_CURSOR_POINTING_HAND);
     else if (CheckCollisionPointRec(GetMousePosition(), FIELD))
         SetMouseCursor(MOUSE_CURSOR_IBEAM);
@@ -589,8 +606,12 @@ void title_draw(const title_scene *t)
         draw_panel(ui);
         draw_name_field(t, ui);
         draw_play_button(t, ui);
-        if (!t->credits.open)
+        if (!t->credits.open && !t->settings.open) {
+            ui_button(settings_button(), "SETTINGS", ui_font(), 15.0f, NULL,
+                      pieces_side_dark('O'), pieces_side_color('O'), ui);
             ui_button(credits_button(), "CREDITS", ui_font(), 15.0f, NULL, PLUM, CORAL, ui);
+        }
     }
     credits_draw(&t->credits);
+    settings_draw(&t->settings);
 }

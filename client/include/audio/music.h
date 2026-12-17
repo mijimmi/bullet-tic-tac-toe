@@ -17,6 +17,9 @@ typedef enum { MUSIC_NONE, MUSIC_MENU, MUSIC_QUEUE, MUSIC_MATCH, MUSIC_KINDS } m
  * device. */
 void music_update(music_kind want, int muffled, float dt);
 
+/* How loud all of it is, over PLAY_LUFS: 0 to 1. */
+void music_set_volume(float volume);
+
 void music_unload(void);   /* before sfx_unload() */
 
 #endif
