@@ -120,7 +120,7 @@ Things the server has to get right:
 - **Server's clock is the truth.** Send both clocks in every `230 BOARD`; the client only counts down for show. Use `ttt_round_ms_until_timeout` so an idle player still loses on time.
 - **Each round has its own state.** After `240 RESULT` and `231 SET`, wait for `REMATCH` / `LEAVE` from both players. There is no automatic re-queue. See "Rounds and rematches" in the protocol doc for what happens on each timeout.
 - **Disconnects.** A player who drops mid-round forfeits the round, and the match ends. The opponent gets `240 RESULT WIN FORFEIT`, `231 SET`, then `210 QUEUED` (see PROTOCOL.md, "Rounds and rematches").
-- **Stats are saved after every round.** Rating, W-L-D and streaks are kept per nickname and updated after every round, draws and forfeits included. They're written to `stats.txt` (or `--stats FILE`; `--stats ""` keeps them in memory only) and loaded at startup. If the file can't be read cleanly at startup, the server keeps stats in memory for that run so it never overwrites the file.
+- **Stats are saved after every round.** Rating, W-L-D and streaks are kept per nickname and updated after every round, draws and forfeits included. They're written to `stats.txt` (or `--stats FILE`; `--stats ""` keeps them in memory only) and loaded at startup. If the file can't be opened or read, or holds more players than the server can track (1024), the server keeps stats in memory for that run. Lines it can't parse are skipped and dropped on the next save.
 - **Test without the client.** `nc localhost 45455` works for every command. See above.
 - **Don't include `raylib.h` and `net.h` in one file.** Winsock and raylib clash on Windows.
 
