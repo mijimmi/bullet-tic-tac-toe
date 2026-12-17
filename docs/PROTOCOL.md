@@ -98,6 +98,7 @@ After each round's `240 RESULT` + `231 SET`, both players are `ROUND_OVER`:
 - Either sends `LEAVE`: the match ends and both get `210 QUEUED`. If both send it at once, the second `LEAVE` arrives in `WAITING` and takes its sender out of the queue (`210`, then `211 LEFT_QUEUE`); the client sends `JOIN` again if it's still on the queue screen.
 - Time runs out: a player who sent `REMATCH` gets `210 QUEUED`; a player who chose nothing gets `211 LEFT_QUEUE` (back to the lobby/title).
 - Once `231 SET ... 1` says the match is over, `REMATCH` gets `403 WRONG_STATE`. Only `LEAVE` remains, and if nobody sends it, both get `210 QUEUED` when the time runs out.
+- After a match ends by `LEAVE` or by the time running out, the server doesn't pair those two players with each other again for 10 s, so FIND NEW FOE finds someone else if anyone else is waiting. After that they can be paired again, so two people alone on the server can keep playing. Nothing changes on the wire.
 - A player who disconnects mid-round loses that round by `FORFEIT` and the match ends; the other gets `240`, `231` and then `210 QUEUED`.
 
 There is no "match winner" message or screen; only rounds have results.
