@@ -78,15 +78,6 @@ void backdrop_set_clock(int on) { clock_on = on; }
 
 /* ---- Helpers --------------------------------------------------------------- */
 
-/* Stable pseudo-random number in 0..1 for a pair of ints. */
-static float hash(int a, int b)
-{
-    unsigned h = (unsigned)a * 374761393u + (unsigned)b * 668265263u;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    h ^= h >> 16;
-    return (float)(h & 0xFFFFFFu) / 16777215.0f;
-}
-
 /* A four-sided shape with one color per corner: a top-left, b top-right,
  * c bottom-right, d bottom-left. Vertices go counter-clockwise on screen,
  * which raylib needs (it culls the other winding when the batch draws). */
@@ -262,7 +253,7 @@ static void draw_speed_lines(float time, float energy)
     int i;
 
     for (i = 0; i < count; i++) {
-        float h1 = hash(i, frame), h2 = hash(i + 311, frame), h3 = hash(i + 727, frame);
+        float h1 = fx_hash(i, frame), h2 = fx_hash(i + 311, frame), h3 = fx_hash(i + 727, frame);
         float ang, rin, w;
         Vector2 d, n;
         if (h2 > 0.7f)

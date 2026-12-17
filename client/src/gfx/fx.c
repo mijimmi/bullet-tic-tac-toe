@@ -18,6 +18,21 @@ float fx_rand(void)
 float fx_range(float a, float b) { return a + (b - a) * fx_rand(); }
 float fx_sign(void) { return fx_rand() < 0.5f ? -1.0f : 1.0f; }
 float fx_clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
+float fx_ease_out(float t) { t = 1.0f - fx_clamp01(t); return 1.0f - t * t * t; }
+
+float fx_hash(int a, int b)
+{
+    unsigned h = (unsigned)a * 374761393u + (unsigned)b * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    h ^= h >> 16;
+    return (float)(h & 0xFFFFFFu) / 16777215.0f;
+}
+
+Color fx_fade(Color c, float a)
+{
+    c.a = (unsigned char)((float)c.a * fx_clamp01(a));
+    return c;
+}
 
 Color fx_alpha(Color c, float a)
 {
@@ -135,6 +150,36 @@ Vector2 fx_to_px(const fx_layer *l, Vector2 p)
 {
     Vector2 q = fx_to(l, p);
     return (Vector2){ floorf(q.x) + 0.5f, floorf(q.y) + 0.5f };
+}
+
+void fx_sheet_load(fx_sheet *s)
+{
+    if (s->loaded)
+        return;
+    s->loaded = 1;   /* even if it fails: don't try again every frame */
+    s->tex = LoadTexture(TextFormat("assets/animations/%s.png", s->name));
+    SetTextureFilter(s->tex, TEXTURE_FILTER_POINT);   /* hard pixels */
+}
+
+void fx_sheet_draw(fx_sheet *s, int i, Vector2 c, float px, float alpha)
+{
+    float w = (float)s->w, h = (float)s->h;
+    int cols;
+
+    fx_sheet_load(s);
+    cols = s->tex.width / s->w;
+    if (i < 0 || i >= cols * (s->tex.height / s->h))
+        return;
+    DrawTexturePro(s->tex, (Rectangle){ (float)(i % cols) * w, (float)(i / cols) * h, w, h },
+                   (Rectangle){ floorf(c.x - w * px / 2.0f), floorf(c.y - h * px / 2.0f), w * px, h * px },
+                   (Vector2){ 0, 0 }, 0.0f, fx_fade(WHITE, alpha));
+}
+
+void fx_sheet_unload(fx_sheet *s)
+{
+    UnloadTexture(s->tex);
+    s->tex = (Texture2D){0};
+    s->loaded = 0;
 }
 
 void fx_ink(const fx_layer *l, const Vector2 *p, int from, int to, float r, Color c)

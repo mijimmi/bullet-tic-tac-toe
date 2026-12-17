@@ -26,6 +26,7 @@
 
 /* Clears every effect (a new round). */
 void strikes_reset(void);
+void strikes_load(void);     /* the slash and hammer sheets, assets/animations */
 void strikes_unload(void);
 
 /* A mark ('X' or 'O') just landed in cell. */

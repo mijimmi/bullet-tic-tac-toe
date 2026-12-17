@@ -8,6 +8,7 @@
 
 #include "audio/sfx.h"
 #include "gfx/backdrop.h"
+#include "gfx/fx.h"
 #include "gfx/ui.h"
 
 #define CARD_X 105.0f
@@ -18,50 +19,6 @@
 static const Color PLUM_BTN_TOP = { 118, 92, 182, 255 }, PLUM_BTN_BOT = { 64, 42, 108, 255 };
 static const Color GREEN_TOP = { 92, 200, 124, 255 }, GREEN_BOT = { 36, 120, 70, 255 };
 static const Color DIM = { 200, 190, 230, 255 };
-
-/* ---- Icons: a plug and a socket, drawn apart with a spark between ---- */
-
-static const char *const PLUG_ROWS[7] = {
-    "..######..",
-    "..#pppp#..",
-    "..#pppp#gg",
-    "cc#pppp#..",
-    "..#pppp#gg",
-    "..#pppp#..",
-    "..######..",
-};
-static const char *const SOCKET_ROWS[7] = {
-    "######",
-    "#ssss#",
-    "##sss#",
-    "#ssss#",
-    "##sss#",
-    "#ssss#",
-    "######",
-};
-static const Color PLUG_COLORS[] = { { 30, 22, 38, 255 }, { 255, 240, 226, 255 }, { 200, 190, 230, 255 }, { 150, 140, 190, 255 } };
-static const Color SOCKET_COLORS[] = { { 30, 22, 38, 255 }, { 110, 98, 150, 255 } };
-static const ui_icon PLUG = { PLUG_ROWS, 7, "#pgc", PLUG_COLORS, "plug" };
-static const ui_icon SOCKET = { SOCKET_ROWS, 7, "#s", SOCKET_COLORS, "socket" };
-
-int alert_export_icons(const char *dir)
-{
-    return ui_icon_export(&PLUG, dir) && ui_icon_export(&SOCKET, dir);
-}
-
-static Color fade(Color c, float a)
-{
-    a = a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a);
-    c.a = (unsigned char)((float)c.a * a);
-    return c;
-}
-
-static float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
-static float ease_out_cubic(float t)
-{
-    t = 1.0f - clamp01(t);
-    return 1.0f - t * t * t;
-}
 
 /* ---- State ------------------------------------------------------------------ */
 
@@ -147,22 +104,22 @@ static void draw_unplugged(float cx, float y, float time, float a)
 {
     const float px = 3.0f * UI_PX;
     float tug = ui_snap(fmaxf(0.0f, sinf(time * 2.6f)) * 2.0f * UI_PX);   /* edges toward the socket */
-    float plug_w = ui_icon_width(&PLUG, px), sock_w = ui_icon_width(&SOCKET, px);
+    float plug_w = ui_icon_width("plug", px), sock_w = ui_icon_width("socket", px);
     float gap = 4.0f * px, total = plug_w + gap + sock_w;
     float x0 = ui_snap(cx - total / 2.0f);
     float sx = x0 + plug_w + gap;
 
-    ui_icon_draw_flat(&PLUG, (Vector2){ x0 - 2.0f * UI_PX + tug, y + 2.0f * UI_PX }, px, UI_INK, a);
-    ui_icon_draw_flat(&SOCKET, (Vector2){ sx - 2.0f * UI_PX, y + 2.0f * UI_PX }, px, UI_INK, a);
-    ui_icon_draw(&PLUG, (Vector2){ x0 + tug, y }, px, a);
-    ui_icon_draw(&SOCKET, (Vector2){ sx, y }, px, a);
+    ui_icon_draw_flat("plug", (Vector2){ x0 - 2.0f * UI_PX + tug, y + 2.0f * UI_PX }, px, UI_INK, a);
+    ui_icon_draw_flat("socket", (Vector2){ sx - 2.0f * UI_PX, y + 2.0f * UI_PX }, px, UI_INK, a);
+    ui_icon_draw("plug", (Vector2){ x0 + tug, y }, px, a);
+    ui_icon_draw("socket", (Vector2){ sx, y }, px, a);
     /* A zigzag spark that flickers when the plug gets close. */
     if (tug > UI_PX && (int)(time * 20.0f) % 3 != 0) {
         float bx = x0 + plug_w + tug + UI_PX, my = y + 3.0f * px;
         Color s = (int)(time * 30.0f) % 2 ? UI_GOLD : WHITE;
-        DrawRectangleRec((Rectangle){ bx + px, my - px, px, px }, fade(s, a));
-        DrawRectangleRec((Rectangle){ bx, my, px, px }, fade(s, a));
-        DrawRectangleRec((Rectangle){ bx + px, my + px, px, px }, fade(s, a));
+        DrawRectangleRec((Rectangle){ bx + px, my - px, px, px }, fx_fade(s, a));
+        DrawRectangleRec((Rectangle){ bx, my, px, px }, fx_fade(s, a));
+        DrawRectangleRec((Rectangle){ bx + px, my + px, px, px }, fx_fade(s, a));
     }
 }
 
@@ -172,17 +129,17 @@ static void draw_walkout(float cx, float y, float time, float a)
     const float px = 3.0f * UI_PX;
     float x = ui_snap(cx - 6.5f * px);
     float step = ui_snap(fmodf(time * 1.2f, 1.0f) * 3.0f * px);
-    Color arrow = fade(UI_CREAM, a * (1.0f - step / (4.0f * px)));
+    Color arrow = fx_fade(UI_CREAM, a * (1.0f - step / (4.0f * px)));
     float ax = x + 5.0f * px + step, ay = y + 3.0f * px;
 
-    DrawRectangleRec((Rectangle){ x - 2.0f * UI_PX, y + 2.0f * UI_PX, 5.0f * px, 7.0f * px }, fade(UI_INK, a));
-    DrawRectangleRec((Rectangle){ x, y, 5.0f * px, 7.0f * px }, fade(UI_INK, a));
-    DrawRectangleRec((Rectangle){ x + px, y + px, 3.0f * px, 5.0f * px }, fade(UI_PLUM, a));
-    DrawRectangleRec((Rectangle){ x + px, y + px, 3.0f * px, UI_PX }, fade(WHITE, 0.15f * a));
-    DrawRectangleRec((Rectangle){ x + 3.0f * px, y + 3.0f * px, px, px }, fade(UI_GOLD, a));
+    DrawRectangleRec((Rectangle){ x - 2.0f * UI_PX, y + 2.0f * UI_PX, 5.0f * px, 7.0f * px }, fx_fade(UI_INK, a));
+    DrawRectangleRec((Rectangle){ x, y, 5.0f * px, 7.0f * px }, fx_fade(UI_INK, a));
+    DrawRectangleRec((Rectangle){ x + px, y + px, 3.0f * px, 5.0f * px }, fx_fade(UI_PLUM, a));
+    DrawRectangleRec((Rectangle){ x + px, y + px, 3.0f * px, UI_PX }, fx_fade(WHITE, 0.15f * a));
+    DrawRectangleRec((Rectangle){ x + 3.0f * px, y + 3.0f * px, px, px }, fx_fade(UI_GOLD, a));
     /* The arrow: shaft, then the head; shadow first. */
-    DrawRectangleRec((Rectangle){ ax - 2.0f * UI_PX, ay + 2.0f * UI_PX, 4.0f * px, px }, fade(UI_INK, a));
-    DrawRectangleRec((Rectangle){ ax + 4.0f * px - 2.0f * UI_PX, ay - px + 2.0f * UI_PX, px, 3.0f * px }, fade(UI_INK, a));
+    DrawRectangleRec((Rectangle){ ax - 2.0f * UI_PX, ay + 2.0f * UI_PX, 4.0f * px, px }, fx_fade(UI_INK, a));
+    DrawRectangleRec((Rectangle){ ax + 4.0f * px - 2.0f * UI_PX, ay - px + 2.0f * UI_PX, px, 3.0f * px }, fx_fade(UI_INK, a));
     DrawRectangleRec((Rectangle){ ax, ay, 4.0f * px, px }, arrow);
     DrawRectangleRec((Rectangle){ ax + 3.0f * px, ay - px, px, 3.0f * px }, arrow);
     DrawRectangleRec((Rectangle){ ax + 4.0f * px, ay, px, px }, arrow);
@@ -190,8 +147,8 @@ static void draw_walkout(float cx, float y, float time, float a)
 
 void alert_draw(const alert_scene *a)
 {
-    float in = clamp01(a->time / 0.2f);
-    float slide = 24.0f * (1.0f - ease_out_cubic(a->time / 0.3f));
+    float in = fx_clamp01(a->time / 0.2f);
+    float slide = 24.0f * (1.0f - fx_ease_out(a->time / 0.3f));
     Rectangle r = card();
     float cx = r.x + r.width / 2.0f;
     const char *tab, *suffix = "", *line1 = "", *line2 = "";
@@ -250,7 +207,7 @@ void alert_draw(const alert_scene *a)
         break;
     }
 
-    DrawRectangleRec(backdrop_view(), fade((Color){ 8, 4, 18, 255 }, 0.7f * in));
+    DrawRectangleRec(backdrop_view(), fx_fade((Color){ 8, 4, 18, 255 }, 0.7f * in));
     ui_card(r, accent, 63.0f, a->time, in);
     tab_w = ui_snap(ui_measure_text(ui_font(), tab, 15.0f, 1.5f).x + 36.0f);   /* sized to its words */
     ui_tab((Rectangle){ cx - tab_w / 2.0f, r.y - 15.0f, tab_w, 27.0f }, tab_fill, tab, 15.0f,
@@ -289,10 +246,10 @@ void alert_draw(const alert_scene *a)
     }
     /* Foe alerts move on to the queue by themselves: the bar shows when. */
     if (foe_kind(a)) {
-        float k = clamp01(1.0f - a->time / ALERT_AUTO_S);
+        float k = fx_clamp01(1.0f - a->time / ALERT_AUTO_S);
         Rectangle bar = ui_snap_rect((Rectangle){ r.x + 24.0f, r.y + 303.0f, r.width - 48.0f, 6.0f });
-        DrawRectangleRec((Rectangle){ bar.x - UI_PX, bar.y + UI_PX, bar.width, bar.height }, fade(UI_INK, in));
-        DrawRectangleRec(bar, fade((Color){ 30, 24, 50, 230 }, in));
-        DrawRectangleRec((Rectangle){ bar.x, bar.y, ui_snap(bar.width * k), bar.height }, fade(UI_GOLD, in));
+        DrawRectangleRec((Rectangle){ bar.x - UI_PX, bar.y + UI_PX, bar.width, bar.height }, fx_fade(UI_INK, in));
+        DrawRectangleRec(bar, fx_fade((Color){ 30, 24, 50, 230 }, in));
+        DrawRectangleRec((Rectangle){ bar.x, bar.y, ui_snap(bar.width * k), bar.height }, fx_fade(UI_GOLD, in));
     }
 }

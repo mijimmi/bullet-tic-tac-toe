@@ -1,5 +1,5 @@
 /*
- * fx.h - small helpers shared by the pixel-art effects (lightning, intro).
+ * fx.h - small helpers shared by the scenes and the pixel-art effects.
  *
  * Effects draw into an fx_layer: a low-resolution texture covering the
  * visible view, scaled up with hard pixels, so they read as pixel art
@@ -19,7 +19,12 @@ float fx_rand(void);                  /* 0..1 */
 float fx_range(float a, float b);
 float fx_sign(void);                  /* -1 or +1 */
 
+/* The same 0..1 number every time for a pair of ints. */
+float fx_hash(int a, int b);
+
 float fx_clamp01(float v);
+float fx_ease_out(float t);           /* 0..1 -> 0..1, fast then settling (cubic) */
+Color fx_fade(Color c, float a);      /* c's own alpha times a (0..1) */
 Color fx_alpha(Color c, float a);     /* same color, alpha set to a (0..1) */
 Color fx_mix(Color a, Color b, float t);
 
@@ -48,6 +53,21 @@ void fx_layer_unload(fx_layer *l);
 
 Vector2 fx_to(const fx_layer *l, Vector2 canvas);     /* -> layer pixel coords */
 Vector2 fx_to_px(const fx_layer *l, Vector2 canvas);  /* same, snapped to a pixel center */
+
+/* An animation sheet, assets/animations/<name>.png: frames of w x h pixels
+ * next to each other, counted left to right, then down. Fill in those three;
+ * it loads the first time it's drawn, or before that with fx_sheet_load. */
+typedef struct {
+    const char *name;
+    int       w, h;
+    Texture2D tex;
+    int       loaded;
+} fx_sheet;
+
+void fx_sheet_load(fx_sheet *s);
+/* Frame i centered on c, px canvas px per pixel; nothing past the last frame. */
+void fx_sheet_draw(fx_sheet *s, int i, Vector2 c, float px, float alpha);
+void fx_sheet_unload(fx_sheet *s);
 
 /* Ink the path p[from..to] at radius r (layer pixels). r <= 0.6 gives a
  * crisp 1-pixel line. */

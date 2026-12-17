@@ -9,6 +9,7 @@
 
 #include "audio/sfx.h"
 #include "gfx/backdrop.h"
+#include "gfx/fx.h"
 #include "gfx/lightning.h"
 #include "gfx/stats.h"
 #include "gfx/ui.h"
@@ -45,15 +46,11 @@ static const side_colors O_COLORS = {
 static const side_colors *colors_of(char side) { return side == 'X' ? &X_COLORS : &O_COLORS; }
 static char other(char side) { return side == 'X' ? 'O' : 'X'; }
 
-static float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
-static float ease_out_cubic(float t) { t = 1.0f - clamp01(t); return 1.0f - t * t * t; }
 static float ease_in_out_cubic(float t)
 {
-    t = clamp01(t);
+    t = fx_clamp01(t);
     return t < 0.5f ? 4.0f * t * t * t : 1.0f - powf(-2.0f * t + 2.0f, 3.0f) / 2.0f;
 }
-
-static Color fade(Color c, float a) { c.a = (unsigned char)((float)c.a * clamp01(a)); return c; }
 
 static float land_time(const match_found *m) { return m->flip_end[m->flips - 1]; }
 static int   landed(const match_found *m) { return m->time >= land_time(m); }
@@ -168,81 +165,32 @@ float match_found_takeover(const match_found *m)
     return sign * ease_in_out_cubic((u - STRUGGLE) / SURGE);
 }
 
-/* ---- Drawing --------------------------------------------------------------- */
-
-/* ---- Pixel art ------------------------------------------------------------
+/* ---- Drawing: pixel art ------------------------------------------------------------
  * Everything here is drawn as square pixels of px canvas px, snapped to a
  * grid, with hard color steps and dithering instead of smooth gradients. */
 
-/* Stable pseudo-random number in 0..1 for a pair of ints. */
-static float hash(int a, int b)
-{
-    unsigned h = (unsigned)a * 374761393u + (unsigned)b * 668265263u;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    h ^= h >> 16;
-    return (float)(h & 0xFFFFFFu) / 16777215.0f;
-}
-
 static void pixel(float x, float y, float px, Color c, float a)
 {
-    DrawRectangleRec((Rectangle){ floorf(x / px) * px, floorf(y / px) * px, px, px }, fade(c, a));
+    DrawRectangleRec((Rectangle){ floorf(x / px) * px, floorf(y / px) * px, px, px }, fx_fade(c, a));
 }
 
-/* Is (u, v) on the coin's symbol? u, v run -1..1 across the face. */
-static int on_symbol(char face, float u, float v)
+/* The coin, an X or O on it: the first row of its sheet turns it from edge on
+ * to face on, the second grows it from nothing. */
+#define COIN_FRAMES 67
+#define COIN_GROW   5.0f   /* frames per coin pixel of radius */
+static fx_sheet coins[2] = { { .name = "coin_x", .w = 30, .h = 30 }, { .name = "coin_o", .w = 30, .h = 30 } };
+
+void match_found_unload(void)
 {
-    if (face == 'X')
-        return fabsf(u) < 0.46f && fabsf(v) < 0.46f && (fabsf(u - v) < 0.2f || fabsf(u + v) < 0.2f);
-    {
-        float d = sqrtf(u * u + v * v);
-        return d > 0.2f && d < 0.46f;
-    }
+    fx_sheet_unload(&coins[0]);
+    fx_sheet_unload(&coins[1]);
 }
 
-/* A pixel-art coin with an X or O on it, r coin pixels across the middle.
- * squash 1 = face on, near 0 = edge on. Lit from the top left: a light rim
- * there, a dark one bottom right, a groove inside the rim, and the face
- * hot at the top left, mid at the bottom right, dithered only where they meet. The symbol has a one-pixel ink shadow. */
+/* squash 1 = face on, near 0 = edge on; r = its radius in coin pixels, face on. */
 static void draw_coin(char face, Vector2 c, float r, float squash, float px, float a)
 {
-    static const float BAYER[4] = { 0.125f, 0.625f, 0.875f, 0.375f };   /* 2x2 ordered dither */
-    const side_colors *col = colors_of(face);
-    float rx = fmaxf(r * squash, 1.0f), ry = r;
-    float cx = floorf(c.x / px) * px, cy = floorf(c.y / px) * px;
-    int n = (int)ceilf(r) + 2, ix, iy;
-
-    if (r < 0.5f)
-        return;
-    for (iy = -n; iy < n; iy++)
-        for (ix = -n; ix < n; ix++) {
-            float x = (float)ix + 0.5f, y = (float)iy + 0.5f;
-            float u = x / rx, v = y / ry, d;
-            Color k;
-            if (x * x / ((rx + 1.0f) * (rx + 1.0f)) + y * y / ((ry + 1.0f) * (ry + 1.0f)) > 1.0f)
-                continue;
-            d = sqrtf(u * u + v * v);
-            if (d > 1.0f) {
-                k = UI_INK;
-            } else if (d > 0.8f) {
-                float light = -(u + v) * 0.7f;   /* > 0 toward the top left */
-                k = light > 0.3f ? col->light : (light < -0.3f ? col->dark : col->mid);
-            } else if (d > 0.7f) {
-                k = col->dark;
-            } else if (on_symbol(face, u, v)) {
-                k = UI_CREAM;
-            } else if (on_symbol(face, u + 1.0f / rx, v - 1.0f / ry)) {
-                k = UI_INK;   /* the symbol's shadow, one pixel down-left */
-            } else {
-                float shade = 0.5f - 0.55f * (u * 0.6f + v * 0.8f);   /* 1 top left .. 0 bottom right */
-                if (shade > 0.62f)
-                    k = col->hot;
-                else if (shade < 0.38f)
-                    k = col->mid;
-                else
-                    k = (shade - 0.38f) / 0.24f > BAYER[(ix & 1) + 2 * (iy & 1)] ? col->hot : col->mid;
-            }
-            DrawRectangleRec((Rectangle){ cx + (float)ix * px, cy + (float)iy * px, px, px }, fade(k, a));
-        }
+    int i = squash < 1.0f ? (int)roundf(squash * (COIN_FRAMES - 1)) : COIN_FRAMES + (int)roundf(r * COIN_GROW);
+    fx_sheet_draw(&coins[face == 'O'], i, (Vector2){ floorf(c.x / px) * px, floorf(c.y / px) * px }, px, a);
 }
 
 /* A filled pixel ellipse, rx x ry pixels. */
@@ -254,7 +202,7 @@ static void pixel_ellipse(Vector2 c, float rx, float ry, float px, Color col, fl
         for (ix = -nx; ix < nx; ix++) {
             float x = (float)ix + 0.5f, y = (float)iy + 0.5f;
             if (x * x / (rx * rx) + y * y / (ry * ry) <= 1.0f)
-                DrawRectangleRec((Rectangle){ cx + (float)ix * px, cy + (float)iy * px, px, px }, fade(col, a));
+                DrawRectangleRec((Rectangle){ cx + (float)ix * px, cy + (float)iy * px, px, px }, fx_fade(col, a));
         }
 }
 
@@ -278,7 +226,7 @@ static void pixel_ring(Vector2 c, float rr, float px, Color col, float k, int se
     int steps = (int)(2.0f * PI * rr / px) + 1, i;
     for (i = 0; i < steps; i++) {
         float ang = (float)i / (float)steps * 2.0f * PI;
-        if (hash(i, seed) < k)
+        if (fx_hash(i, seed) < k)
             continue;
         pixel(c.x + cosf(ang) * rr, c.y + sinf(ang) * rr, px, col, 1.0f);
     }
@@ -289,7 +237,7 @@ static void spin_glints(Vector2 c, float r_canvas, float t)
 {
     int slot = (int)floorf(t * 9.0f);
     float k = t * 9.0f - (float)slot;    /* 0..1 through this glint's life */
-    float ang = hash(slot, 7) * 2.0f * PI;
+    float ang = fx_hash(slot, 7) * 2.0f * PI;
     Vector2 at = { c.x + cosf(ang) * r_canvas * 0.9f, c.y + sinf(ang) * r_canvas * 0.9f };
     glint(at, k < 0.5f ? 2 : 1, 3.0f, UI_CREAM, (Color){ 255, 220, 150, 255 }, 1.0f);
 }
@@ -309,14 +257,14 @@ static void land_burst(Vector2 c, char side, float s)
     /* One ring, rolling out a little way and dissolving. */
     if (s < 0.4f) {
         float k = s / 0.4f;
-        pixel_ring(c, coin + 6.0f + 60.0f * ease_out_cubic(k), px, col->hot, k, (int)(s * 30.0f));
+        pixel_ring(c, coin + 6.0f + 60.0f * fx_ease_out(k), px, col->hot, k, (int)(s * 30.0f));
     }
 
     /* A few sparks: short hops, cooling as they go. */
     for (i = 0; i < 10; i++) {
-        float ang = hash(i, 1) * 2.0f * PI;
-        float speed = 90.0f + 120.0f * hash(i, 2);
-        float life = 0.25f + 0.2f * hash(i, 3);
+        float ang = fx_hash(i, 1) * 2.0f * PI;
+        float speed = 90.0f + 120.0f * fx_hash(i, 2);
+        float life = 0.25f + 0.2f * fx_hash(i, 3);
         float k = s / life, x, y;
         Color kc;
         if (k >= 1.0f)
@@ -334,7 +282,7 @@ static void land_burst(Vector2 c, char side, float s)
         float k = s / 0.35f;
         for (i = 0; i < 2; i++) {
             float dir = i == 0 ? -1.0f : 1.0f, r = 2.0f * (1.0f - k) + 0.6f;
-            Vector2 at = { c.x + dir * (coin * 0.7f + 40.0f * ease_out_cubic(k)), c.y + coin + 6.0f - 6.0f * k };
+            Vector2 at = { c.x + dir * (coin * 0.7f + 40.0f * fx_ease_out(k)), c.y + coin + 6.0f - 6.0f * k };
             pixel_ellipse(at, r * 1.4f, r, px, (Color){ 220, 210, 240, 255 }, 0.7f * (1.0f - k));
         }
     }
@@ -348,9 +296,6 @@ static void land_burst(Vector2 c, char side, float s)
     }
 }
 
-/* "", ".", "..", "..." twice a second. */
-static const char *dots(float time) { return "..." + (3 - (int)(time * 2.0f) % 4); }
-
 static void draw_card(Rectangle r, const char *tag, const char *nick, int rating, int rating_known,
                       const player_profile *p, char side, float since_land, int ready,
                       float time, float a)
@@ -358,7 +303,7 @@ static void draw_card(Rectangle r, const char *tag, const char *nick, int rating
     /* Neutral plum until the coin lands, then the side's color. */
     Color accent = { 118, 92, 182, 255 };
     if (side)
-        accent = ColorLerp(accent, colors_of(side)->hot, ease_out_cubic(since_land / 0.3f));
+        accent = ColorLerp(accent, colors_of(side)->hot, fx_ease_out(since_land / 0.3f));
 
     ui_card(r, accent, 63.0f, time + r.x * 0.01f, a);
     /* YOU / FOE on a tab hanging off the top edge. */
@@ -376,21 +321,21 @@ static void draw_card(Rectangle r, const char *tag, const char *nick, int rating
     stats_draw_compact(p, (Rectangle){ r.x + 9.0f, r.y + 94.0f, r.width - 18.0f, 84.0f }, time, a);
 
     if (side) {
-        float pop = 1.0f + 0.5f * (1.0f - ease_out_cubic(since_land / 0.3f));
+        float pop = 1.0f + 0.5f * (1.0f - fx_ease_out(since_land / 0.3f));
         draw_coin(side, (Vector2){ r.x + r.width - 27.0f, r.y + 30.0f }, 8.0f * pop, 1.0f, 2.0f, a);
     }
 
     /* Ready or not, on a tab under the card. */
     ui_tab((Rectangle){ r.x + r.width / 2.0f - 75.0f, r.y + r.height + 12.0f, 150.0f, 24.0f },
            ready ? (Color){ 58, 160, 96, 255 } : (Color){ 30, 24, 50, 255 },
-           ready ? "READY" : TextFormat("DECIDING%s", dots(time)), 12.0f,
+           ready ? "READY" : TextFormat("DECIDING%s", ui_dots(time)), 12.0f,
            ready ? WHITE : (Color){ 170, 160, 200, 255 }, a);
 }
 
 void match_found_draw(const match_found *m, const player_profile *you, const player_profile *foe, int auto_ready)
 {
     float t = m->time, land = land_time(m), since_land = t - land;
-    float a = clamp01(t / 0.3f);
+    float a = fx_clamp01(t / 0.3f);
     int is_landed = landed(m);
     int i;
 
@@ -398,14 +343,14 @@ void match_found_draw(const match_found *m, const player_profile *you, const pla
 
     /* Banner: slams down big and settles. */
     {
-        float e = ease_out_cubic(t / 0.35f);
+        float e = fx_ease_out(t / 0.35f);
         float size = 44.0f + 34.0f * (1.0f - e);
         ui_shadow_text(m->round > 1 ? TextFormat("ROUND %d", m->round) : "MATCH FOUND!", SCREEN_W / 2.0f, BANNER_Y - (size - 44.0f) / 2.0f, size, UI_GOLD, e);
     }
 
     /* Cards slide in from their sides. */
     {
-        float e = ease_out_cubic((t - 0.05f) / 0.4f);
+        float e = fx_ease_out((t - 0.05f) / 0.4f);
         Rectangle yc = YOU_CARD, fc = FOE_CARD;
         yc.x -= 360.0f * (1.0f - e);
         fc.x += 360.0f * (1.0f - e);
@@ -415,7 +360,7 @@ void match_found_draw(const match_found *m, const player_profile *you, const pla
                   since_land, m->foe_ready, t, a);
     }
     {
-        float e = ease_out_cubic((t - 0.3f) / 0.2f);
+        float e = fx_ease_out((t - 0.3f) / 0.2f);
         ui_shadow_text("VS", SCREEN_W / 2.0f, YOU_CARD.y + 80.0f - 6.0f * (1.0f - e), 26.0f, UI_CREAM, e);
     }
 
@@ -424,7 +369,7 @@ void match_found_draw(const match_found *m, const player_profile *you, const pla
         /* Turn it so it lands on your side: it starts on the face that many turns away. */
         char face = (m->flips % 2 == 0) ? m->side : other(m->side);
         float squash = 1.0f, lift = 0.0f, scale = 1.0f;
-        float appear = ease_out_cubic((t - 0.25f) / 0.2f);
+        float appear = fx_ease_out((t - 0.25f) / 0.2f);
 
         if (t >= ROLL_START && !is_landed) {
             float prev = ROLL_START;
@@ -442,7 +387,7 @@ void match_found_draw(const match_found *m, const player_profile *you, const pla
             lift = sinf((t - ROLL_START) / (land - ROLL_START) * PI) * 70.0f;   /* tossed up, falls back */
         } else if (is_landed) {
             face = m->side;
-            scale = 1.0f + 0.1f * (1.0f - ease_out_cubic(since_land / 0.22f));   /* a small settle */
+            scale = 1.0f + 0.1f * (1.0f - fx_ease_out(since_land / 0.22f));   /* a small settle */
         }
         /* Its shadow on the ground, shrinking as it rises. */
         pixel_ellipse((Vector2){ COIN_X, COIN_Y + COIN_R * COIN_PX + 10.0f },
@@ -456,15 +401,15 @@ void match_found_draw(const match_found *m, const player_profile *you, const pla
 
     /* What you got. */
     if (!is_landed) {
-        ui_shadow_text(TextFormat("FLIPPING FOR SIDES%s", dots(t)), SCREEN_W / 2.0f, 512.0f, 14.0f,
-                       UI_CREAM, clamp01((t - ROLL_START) / 0.2f));
+        ui_shadow_text(TextFormat("FLIPPING FOR SIDES%s", ui_dots(t)), SCREEN_W / 2.0f, 512.0f, 14.0f,
+                       UI_CREAM, fx_clamp01((t - ROLL_START) / 0.2f));
     } else {
-        float e = ease_out_cubic(since_land / 0.25f);
+        float e = fx_ease_out(since_land / 0.25f);
         float size = 34.0f + 6.0f * (1.0f - e);
         ui_shadow_text(TextFormat("YOU ARE %c", m->side), SCREEN_W / 2.0f, 506.0f - (size - 34.0f) / 2.0f,
                        size, colors_of(m->side)->hot, e);
         ui_shadow_text(m->side == 'X' ? "YOU MOVE FIRST" : "YOUR FOE MOVES FIRST", SCREEN_W / 2.0f, 551.0f,
-                       14.0f, UI_CREAM, clamp01((since_land - 0.15f) / 0.25f));
+                       14.0f, UI_CREAM, fx_clamp01((since_land - 0.15f) / 0.25f));
     }
 
     /* READY: locked while the coin is in the air. */
@@ -475,7 +420,7 @@ void match_found_draw(const match_found *m, const player_profile *you, const pla
         else if (m->you_ready && m->foe_ready)
             ui_button(READY_BTN, "FIGHT!", font, 30.0f, NULL, UI_GOLD, (Color){ 206, 120, 40, 255 }, a);
         else if (m->you_ready)
-            ui_button(READY_BTN, TextFormat("WAITING%s", dots(t)), font, 24.0f, NULL,
+            ui_button(READY_BTN, TextFormat("WAITING%s", ui_dots(t)), font, 24.0f, NULL,
                       (Color){ 58, 120, 84, 255 }, (Color){ 30, 74, 50, 255 }, a);
         else
             ui_button(READY_BTN, "READY", font, 30.0f, NULL, (Color){ 92, 200, 124, 255 }, (Color){ 36, 120, 70, 255 }, a);
@@ -484,13 +429,13 @@ void match_found_draw(const match_found *m, const player_profile *you, const pla
     /* Time left to ready up; it stops once both are in. */
     {
         float left = TTT_READY_MS / 1000.0f - t;
-        float k = clamp01(left / (TTT_READY_MS / 1000.0f));
+        float k = fx_clamp01(left / (TTT_READY_MS / 1000.0f));
         if (m->you_ready && m->foe_ready)
             k = 1.0f;
-        DrawRectangleRec((Rectangle){ TIMER_BAR.x - 3, TIMER_BAR.y + 3, TIMER_BAR.width, TIMER_BAR.height }, fade(UI_INK, a));
-        DrawRectangleRec(TIMER_BAR, fade((Color){ 30, 24, 50, 230 }, a));
+        DrawRectangleRec((Rectangle){ TIMER_BAR.x - 3, TIMER_BAR.y + 3, TIMER_BAR.width, TIMER_BAR.height }, fx_fade(UI_INK, a));
+        DrawRectangleRec(TIMER_BAR, fx_fade((Color){ 30, 24, 50, 230 }, a));
         DrawRectangleRec((Rectangle){ TIMER_BAR.x, TIMER_BAR.y, ui_snap(TIMER_BAR.width * k), TIMER_BAR.height },
-                         fade(left < 3.0f && !(m->you_ready && m->foe_ready) ? UI_CORAL : UI_GOLD, a));
+                         fx_fade(left < 3.0f && !(m->you_ready && m->foe_ready) ? UI_CORAL : UI_GOLD, a));
     }
 
     ui_checkbox_draw(auto_box(), AUTO_LABEL, AUTO_SIZE, auto_ready, a);

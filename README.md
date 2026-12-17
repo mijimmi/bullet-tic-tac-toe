@@ -50,7 +50,7 @@ client/              ttt_client
   src/main.c         window, scene switching, input
   include/  src/     grouped the same way on both sides:
     scenes/          one screen each: intro, title, settings, credits, queue, match found, game
-    gfx/             backdrop, lightning, fx, pieces (board + X/O art, placeholders)
+    gfx/             backdrop, lightning, fx, pieces (board + X/O marks), ui (text, icons, buttons)
     audio/           sfx: sound effects and how loud each one plays; music: menu, queue and match music
     net/             net_client: discovery + non-blocking TCP (no raylib here)
                      local_server: a fake server for --local (no raylib here)

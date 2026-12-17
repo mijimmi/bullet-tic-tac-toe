@@ -39,9 +39,7 @@
 
 static const Color RED_DEEP  = { 60, 4, 18, 255 };
 static const Color BLADE     = { 232, 40, 70, 255 };
-static const Color RED_EMBER = { 130, 16, 34, 255 };
 static const Color RED_HOT   = { 255, 150, 130, 255 };
-static const Color VIO_DEEP  = { 20, 12, 60, 255 };
 static const Color VIO       = { 106, 88, 240, 255 };
 static const Color VIO_SHADE = { 60, 44, 170, 255 };
 static const Color VIO_LIGHT = { 200, 192, 255, 255 };
@@ -49,6 +47,19 @@ static const Color VIO_COLD  = { 50, 34, 120, 255 };
 static const Color GAP       = { 8, 4, 20, 255 };
 static const Color INK       = { 30, 22, 38, 255 };
 static const Color STONE[3]  = { { 110, 99, 130, 255 }, { 74, 66, 99, 255 }, { 52, 45, 69, 255 } };
+
+/* ---- Animation sheets: 60 frames a second, one pixel per effect pixel ------------- */
+
+static fx_sheet slash_sheet = { .name = "slash", .w = 54, .h = 54 };          /* an X's two cuts, from when it's placed */
+static fx_sheet hammer_sheet = { .name = "hammer", .w = 66, .h = 66 };        /* an O's ring and shockwaves */
+static fx_sheet hammer_win_sheet = { .name = "hammer_win", .w = 268, .h = 268 };   /* from O_SMASH */
+#define WIN_FIRST 10   /* slash_win_* start this many frames after the round ended */
+static fx_sheet slash_win_sheets[] = {
+    { .name = "slash_win_row", .w = 186, .h = 16 },
+    { .name = "slash_win_column", .w = 16, .h = 186 },
+    { .name = "slash_win_diagonal_down", .w = 166, .h = 166 },   /* top left to bottom right */
+    { .name = "slash_win_diagonal_up", .w = 166, .h = 166 },     /* top right to bottom left */
+};
 
 /* ---- State ----------------------------------------------------------------------- */
 
@@ -104,8 +115,6 @@ static float    flash_red, flash_white;
 static fx_layer layer;
 
 /* ---- Helpers ----------------------------------------------------------------------- */
-
-static float ease_out(float p) { p = 1.0f - fx_clamp01(p); return 1.0f - p * p * p; }
 
 static Vector2 add(Vector2 a, Vector2 b) { return (Vector2){ a.x + b.x, a.y + b.y }; }
 static Vector2 sub(Vector2 a, Vector2 b) { return (Vector2){ a.x - b.x, a.y - b.y }; }
@@ -353,7 +362,26 @@ void strikes_reset(void)
     flash_red = flash_white = 0.0f;
 }
 
-void strikes_unload(void) { fx_layer_unload(&layer); }
+void strikes_load(void)
+{
+    int i;
+    fx_sheet_load(&slash_sheet);
+    fx_sheet_load(&hammer_sheet);
+    fx_sheet_load(&hammer_win_sheet);
+    for (i = 0; i < 4; i++)
+        fx_sheet_load(&slash_win_sheets[i]);
+}
+
+void strikes_unload(void)
+{
+    int i;
+    fx_layer_unload(&layer);
+    fx_sheet_unload(&slash_sheet);
+    fx_sheet_unload(&hammer_sheet);
+    fx_sheet_unload(&hammer_win_sheet);
+    for (i = 0; i < 4; i++)
+        fx_sheet_unload(&slash_win_sheets[i]);
+}
 
 void strikes_mark(char side, Rectangle cell)
 {
@@ -481,7 +509,7 @@ void strikes_update(float dt)
                 break;
             if (fin.side == 'X') {
                 /* The two halves part along the cut and sag a little. */
-                float k = f - X_SPLIT, e = ease_out(k / 0.45f);
+                float k = f - X_SPLIT, e = fx_ease_out(k / 0.45f);
                 s->off = add(mul(s->away, 26.0f * e + 12.0f * k), (Vector2){ 0.0f, 22.0f * k * k });
                 s->ang = (dot(s->away, (Vector2){ 1.0f, 0.0f }) >= 0.0f ? 1.0f : -1.0f) * 0.07f * e;
             } else {
@@ -515,48 +543,6 @@ Vector2 strikes_shake(void)
 
 /* ---- Pixel layer ----------------------------------------------------------------- */
 
-/* One cut, inked as far as the blade has got: dark outline, body cooling
- * from blade red to ember, a hot edge and a white core while it's fresh. */
-static void draw_cut(const slash *s, float thick, float heat_time)
-{
-    enum { N = 32 };
-    Vector2 pts[N + 1];
-    float rad[N + 1], head, landed, k, a;
-    Color body;
-    int i;
-
-    if (t < s->at)
-        return;
-    head = ease_out((t - s->at) / s->sweep);
-    landed = t - (s->at + s->sweep);
-    k = landed < 0.0f ? 1.0f : 1.0f - landed / heat_time;
-    if (k <= 0.0f)
-        return;
-    a = fx_clamp01(k * 2.5f);
-    body = fx_mix(RED_EMBER, BLADE, fx_clamp01((k - 0.2f) / 0.4f));
-    for (i = 0; i <= N; i++) {
-        float u = head * (float)i / (float)N;
-        pts[i] = bez(s, u);
-        rad[i] = thick * powf(sinf(PI * u), 0.7f) + 0.4f;
-    }
-    for (i = 0; i < N; i++) fx_ink(&layer, pts, i, i + 1, rad[i] + 1.4f, fx_alpha(RED_DEEP, a));
-    for (i = 0; i < N; i++) fx_ink(&layer, pts, i, i + 1, rad[i], fx_alpha(body, a));
-    if (k > 0.45f)
-        for (i = 0; i < N; i++) fx_ink(&layer, pts, i, i + 1, rad[i] * 0.5f, RED_HOT);
-    if (k > 0.6f)
-        fx_ink(&layer, pts, N / 10, N - N / 10, 0.5f, WHITE);
-    if (head < 1.0f) {
-        DrawCircleV(fx_to(&layer, pts[N]), 2.0f, WHITE);   /* the blade's edge, racing ahead */
-    } else if (landed < 0.12f) {
-        /* The cut runs on past both ends for a moment, thin as a hair. */
-        float p = landed / 0.12f, len = 60.0f * ease_out(p) * thick / 3.0f;
-        Vector2 ta = bez_tangent(s, 0.0f), tb = bez_tangent(s, 1.0f);
-        Vector2 ea[2] = { s->a, sub(s->a, mul(ta, len)) }, eb[2] = { s->b, add(s->b, mul(tb, len)) };
-        fx_ink(&layer, ea, 0, 1, 0.5f, fx_alpha(WHITE, 1.0f - p));
-        fx_ink(&layer, eb, 0, 1, 0.5f, fx_alpha(WHITE, 1.0f - p));
-    }
-}
-
 /* Cracks opening, with a fade (a) and the violet heat still in them. */
 static void draw_cracks(const crack *cs, int n, float since, float a)
 {
@@ -569,7 +555,7 @@ static void draw_cracks(const crack *cs, int n, float since, float a)
     for (pass = 0; pass < 4; pass++)
         for (i = 0; i < n; i++) {
             const crack *c = &cs[i];
-            float o = ease_out((since - c->delay) / c->dur);
+            float o = fx_ease_out((since - c->delay) / c->dur);
             int upto = (int)(o * (float)(c->n - 1));
             Vector2 shift = pass == 0 ? (Vector2){ PIX, PIX } : (pass == 1 ? (Vector2){ -PIX, -PIX } : (Vector2){ 0, 0 });
             Color col = pass == 0 ? STONE[2] : (pass == 1 ? fx_mix(STONE[0], VIO_LIGHT, heat * 0.4f) : GAP);
@@ -593,31 +579,17 @@ static void draw_cracks(const crack *cs, int n, float since, float a)
         }
 }
 
-/* A hammer's ring: slams down from big, white-hot for an instant, then
- * violet with a light rim; a shockwave rolls out from it. */
-static void draw_stamp(Vector2 c, float r, float thick, float since, float hold, float wave)
+/* The frame of a sheet that shows `since` seconds in, on the layer. */
+static void draw_frame(fx_sheet *s, float since, int first, Vector2 c)
 {
-    Vector2 q = fx_to(&layer, c);
-    float e = ease_out(since / 0.08f), s = 1.0f + 0.6f * (1.0f - e) * (1.0f - e) * (1.0f - e);
-    float ro = r * s / PIX, ri = (r - thick) * s / PIX;
-    float a = fx_clamp01(1.0f - (since - hold) / 0.2f);
-    int i;
+    fx_sheet_draw(s, (int)roundf(since * 60.0f) - first, fx_to(&layer, c), 1.0f, 1.0f);
+}
 
-    if (since < 0.0f)
-        return;
-    if (a > 0.0f) {
-        DrawRing(q, ri - 1.2f, ro + 1.2f, 0.0f, 360.0f, 64, fx_alpha(VIO_DEEP, a));
-        DrawRing(q, ri, ro, 0.0f, 360.0f, 64, fx_alpha(since < 0.05f ? WHITE : fx_mix(VIO, VIO_LIGHT, 0.4f), a));
-        DrawRing(q, ro - 1.4f, ro - 0.5f, 200.0f, 340.0f, 40, fx_alpha(VIO_LIGHT, a));
-        DrawRing(q, ri, ri + 0.8f, 20.0f, 160.0f, 40, fx_alpha(VIO_SHADE, a));
-    }
-    for (i = 0; i < 2; i++) {
-        float pi = (since - 0.06f * (float)i) / 0.32f;
-        float rr = (r + wave * (1.0f + 0.3f * (float)i) * ease_out(pi)) / PIX, th = 3.0f * (1.0f - pi) + 0.8f;
-        if (pi <= 0.0f || pi >= 1.0f)
-            continue;
-        DrawRing(q, rr - th, rr, 0.0f, 360.0f, 72, fx_alpha(fx_mix(WHITE, VIO_LIGHT, pi), 1.0f - pi));
-    }
+/* The sheet for the finishing cut along the winning line. */
+static fx_sheet *win_sheet(void)
+{
+    Vector2 d = sub(fin.b, fin.a);
+    return &slash_win_sheets[fabsf(d.y) < 1.0f ? 0 : (fabsf(d.x) < 1.0f ? 1 : (d.x > 0.0f ? 2 : 3))];
 }
 
 static void draw_particles(void)
@@ -651,7 +623,7 @@ static void draw_particles(void)
 
 void strikes_prerender(void)
 {
-    int i, j;
+    int i;
 
     fx_layer_begin(&layer, backdrop_view(), PIX, 1);
 
@@ -661,24 +633,24 @@ void strikes_prerender(void)
         if (!m->on)
             continue;
         if (m->side == 'X') {
-            for (j = 0; j < 2; j++)
-                draw_cut(&m->cut[j], 2.2f, 0.35f);
+            draw_frame(&slash_sheet, since, 0, m->c);
         } else {
             draw_cracks(m->cracks, MARK_CRACKS, since, fx_clamp01(1.0f - (since - 0.45f) / 0.45f));
-            draw_stamp(m->c, m->r, m->r * 0.3f, since, 0.05f, 46.0f);
+            draw_frame(&hammer_sheet, since, 0, m->c);
         }
     }
 
     if (fin.on) {
         float f = t - fin.at;
+        Vector2 mid = mul(add(fin.a, fin.b), 0.5f);
         if (fin.side == 'X') {
             /* The cut stays hot on the board until it splits, then the halves carry its edges. */
             if (!fin.broke)
-                draw_cut(&fin.cut, 4.5f, 1.0f);
+                draw_frame(win_sheet(), f, WIN_FIRST, mid);
         } else if (f >= O_SMASH) {
             if (!fin.broke)
                 draw_cracks(fin.cracks, fin.crack_n, f - O_SMASH, 1.0f);
-            draw_stamp(mul(add(fin.a, fin.b), 0.5f), 64.0f, 18.0f, f - O_SMASH, O_SHATTER - O_SMASH, 260.0f);
+            draw_frame(&hammer_win_sheet, f - O_SMASH, 0, mid);
         }
     }
 

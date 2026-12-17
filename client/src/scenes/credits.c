@@ -6,6 +6,7 @@
 
 #include "audio/sfx.h"
 #include "gfx/backdrop.h"
+#include "gfx/fx.h"
 #include "gfx/ui.h"
 #include "rlgl.h"
 
@@ -73,8 +74,6 @@ static const credit LIST[] = {
 #define ROLL_SPEED  34.0f
 #define WHEEL_STEP  72.0f
 #define KEY_SPEED   420.0f
-
-static float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
 
 static Rectangle column(void)
 {
@@ -144,7 +143,7 @@ void credits_update(credits_roll *c, float dt)
  * before they reach the title or the BACK button. */
 static float edge_fade(float y)
 {
-    float k = clamp01(fminf(y - LIST_TOP, LIST_BOTTOM - y) / EDGE);
+    float k = fx_clamp01(fminf(y - LIST_TOP, LIST_BOTTOM - y) / EDGE);
     return k * k * (3.0f - 2.0f * k);
 }
 
@@ -216,7 +215,7 @@ static void draw_scrollbar(float scroll, float a)
 
 void credits_draw(const credits_roll *c)
 {
-    float a = clamp01(c->time / 0.25f), cx = SCREEN_W / 2.0f;
+    float a = fx_clamp01(c->time / 0.25f), cx = SCREEN_W / 2.0f;
     Rectangle col = column();
 
     if (!c->open)

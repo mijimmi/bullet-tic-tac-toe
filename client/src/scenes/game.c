@@ -21,7 +21,6 @@
 
 static const Rectangle BOARD = {150, 141, 342, 342}; /* 114 game pixels a side, on the grid */
 #define TURN_Y 494.0f
-/* The two players' HUDs, fighting-game style in the bottom corners. */
 #define HINT_Y 62.0f
 
 static const Rectangle PANEL = {100, 138, 440, 348};
@@ -40,29 +39,10 @@ static const Rectangle PANEL = {100, 138, 440, 348};
 
 /* ---- Helpers --------------------------------------------------------------------- */
 
-static float clamp01(float v)
-{
-    return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
-}
-static float ease_out_cubic(float t)
-{
-    t = 1.0f - clamp01(t);
-    return 1.0f - t * t * t;
-}
-static Color fade(Color c, float a)
-{
-    c.a = (unsigned char)((float)c.a * clamp01(a));
-    return c;
-}
 static char other(char side)
 {
     return side == 'X' ? 'O' : 'X';
 }
-static const char *dots(float time)
-{
-    return "..." + (3 - (int)(time * 2.0f) % 4);
-}
-
 static Rectangle cell_rect(int i)
 {
     float w = BOARD.width / 3.0f, h = BOARD.height / 3.0f;
@@ -81,8 +61,9 @@ static RenderTexture2D board_pic;
 
 /* The HUDs' art, on a chunky pixel grid (text goes on top, crisp). */
 #define HUD_PIX 3.0f
-/* The HUDs sit in the canvas's bottom corners, or, in a wide window (full
- * screen), out toward the window's corners, up to HUD_SPREAD further. */
+/* The two players' HUDs sit in the canvas's bottom corners, or, in a wide
+ * window (full screen), out toward the window's corners, up to HUD_SPREAD
+ * further. */
 #define HUD_SPREAD 150.0f
 static float hud_spread(void)
 {
@@ -128,7 +109,7 @@ static float clock_strain(const game_scene *g, char side)
 {
     if (g->over || g->turn != side || g->time < GET_READY)
         return 0.0f;
-    return clamp01(1.0f - time_left(g, side) / LOW_TIME);
+    return fx_clamp01(1.0f - time_left(g, side) / LOW_TIME);
 }
 
 /* A low clock's shake right now, in whole HUD pixels: a twitch now and then
@@ -181,7 +162,7 @@ static float heartbeat(const game_scene *g, float *urgency)
         beat += expf(-(f - dub) * 22.0f);                  /* dub */
     if (urgency)
         *urgency = u;
-    return clamp01(beat);
+    return fx_clamp01(beat);
 }
 
 /* The heartbeat on screen: red bands pulsing in from the window's edges,
@@ -201,7 +182,7 @@ static void draw_heartbeat(const game_scene *g)
     v = ui_snap_rect(v);
     for (i = 0; i < BANDS; i++) {
         float k = 1.0f - (float)i / (float)BANDS, d = STEP * (float)i;
-        Color c = fade((Color){200, 18, 54, 255}, amp * k * k);
+        Color c = fx_fade((Color){200, 18, 54, 255}, amp * k * k);
         DrawRectangleRec((Rectangle){v.x, v.y + d, v.width, STEP}, c);                              /* top */
         DrawRectangleRec((Rectangle){v.x, v.y + v.height - d - STEP, v.width, STEP}, c);            /* bottom */
         DrawRectangleRec((Rectangle){v.x + d, v.y + STEP * i, STEP, v.height - 2.0f * d}, c);       /* left */
@@ -383,9 +364,7 @@ game_action game_update(game_scene *g, float dt, int *cell)
     return act;
 }
 
-/* ---- Drawing --------------------------------------------------------------------- */
-
-/* ---- HUDs ------------------------------------------------------------------------
+/* ---- Drawing: HUDs -------------------------------------------------------------------
  * Each HUD is laid out in HUD pixels (HUD_PIX canvas pixels each), mirrored
  * for the right-hand one. The art goes in hud_layer; text is drawn over it. */
 
@@ -452,33 +431,11 @@ static void px_slab(hud_geo h, int off, int w, int y, int rows, int slant, Color
     }
 }
 
-/* 7x7 pixel marks for the badge. */
-static const char *const PX_X[7] = {"##...##", "###.###", ".#####.", "..###..", ".#####.", "###.###", "##...##"};
-static const char *const PX_O[7] = {"..###..", ".#####.", "##...##", "##...##", "##...##", ".#####.", "..###.."};
-
-static void px_mark(char side, int x, int y, Color body, Color light, Color deep)
-{
-    const char *const *m = side == 'X' ? PX_X : PX_O;
-    int i, j;
-    for (j = 0; j < 7; j++)
-        for (i = 0; i < 7; i++)
-            if (m[j][i] == '#')
-                px_rect(x + i + 1, y + j + 1, 1, 1, deep);
-    for (j = 0; j < 7; j++)
-        for (i = 0; i < 7; i++)
-            if (m[j][i] == '#') {
-                int lit = (j == 0 || m[j - 1][i] != '#') && i < 5; /* top edges catch the light */
-                px_rect(x + i, y + j, 1, 1, lit ? light : body);
-            }
-}
-
 /* ---- Round lights: one per round needed to take the match, over each HUD,
  * filling from the inner end like a fighting game's round counter. */
 
 #define PIP 7     /* a light's size, in HUD pixels */
 #define PIP_GAP 3
-
-static const char *const PX_PIP[PIP] = {"..###..", ".#####.", "#######", "#######", "#######", ".#####.", "..###.."};
 
 /* Top-left of light i (0 = innermost), in HUD pixels. */
 static void pip_at(hud_geo h, int i, int *x, int *y)
@@ -499,37 +456,16 @@ static float pip_flare(const game_scene *g, char side, int i, int won)
 
 static void hud_pips(const game_scene *g, hud_geo h, char side, int won)
 {
-    static const Color RIM_ON = {150, 86, 18, 255}, BODY_ON = {255, 196, 80, 255}, HOT = {255, 244, 200, 255};
-    static const Color RIM_OFF = {30, 22, 38, 255}, BODY_OFF = {44, 34, 66, 255}, SHINE_OFF = {70, 58, 100, 255};
-    int i, x, y, a, b;
+    int i, x, y;
 
     for (i = 0; i < TTT_SET_WINS_NEEDED; i++) {
         float flare = pip_flare(g, side, i, won);
-        int lit = i < won && flare >= 0.0f;
+        const char *light = i < won && flare >= 0.0f ? "light_on" : "light_off";
         pip_at(h, i, &x, &y);
-        for (b = 0; b < PIP; b++) /* shadow */
-            for (a = 0; a < PIP; a++)
-                if (PX_PIP[b][a] == '#')
-                    px_rect(x + a - 1, y + b + 1, 1, 1, UI_INK);
-        for (b = 0; b < PIP; b++)
-            for (a = 0; a < PIP; a++) {
-                int rim, core, shine;
-                Color c;
-                if (PX_PIP[b][a] != '#')
-                    continue;
-                rim = a == 0 || b == 0 || a == PIP - 1 || b == PIP - 1 || PX_PIP[b - 1][a] != '#' ||
-                      PX_PIP[b + 1][a] != '#' || PX_PIP[b][a - 1] != '#' || PX_PIP[b][a + 1] != '#';
-                core = a >= 2 && a <= 4 && b >= 2 && b <= 4;
-                shine = (a == 2 && b == 1) || (a == 1 && b == 2);
-                if (lit) {
-                    c = rim ? RIM_ON : (core || shine ? HOT : BODY_ON);
-                    if (flare > 0.0f)
-                        c = fx_mix(c, WHITE, flare);
-                } else {
-                    c = rim ? RIM_OFF : (shine ? SHINE_OFF : BODY_OFF);
-                }
-                px_rect(x + a, y + b, 1, 1, c);
-            }
+        ui_icon_draw_flat(light, (Vector2){x - 1, y + 1}, 1.0f, UI_INK, 1.0f);   /* shadow */
+        ui_icon_draw(light, (Vector2){x, y}, 1.0f, 1.0f);
+        if (flare > 0.0f)
+            ui_icon_draw_flat(light, (Vector2){x, y}, 1.0f, WHITE, flare);
     }
 }
 
@@ -546,8 +482,8 @@ static void hud_pip_glow(const game_scene *g, Rectangle r, int dir, char side, i
             continue;
         pip_at(h, i, &x, &y);
         c = (Vector2){cvx((float)x + PIP / 2.0f), cvy((float)y + PIP / 2.0f)};
-        DrawCircleGradient((int)c.x, (int)c.y, 20.0f + 40.0f * flare, fade((Color){255, 180, 60, 255}, 0.35f * pulse + 0.5f * flare),
-                           fade((Color){255, 180, 60, 255}, 0.0f));
+        DrawCircleGradient((int)c.x, (int)c.y, 20.0f + 40.0f * flare, fx_fade((Color){255, 180, 60, 255}, 0.35f * pulse + 0.5f * flare),
+                           fx_fade((Color){255, 180, 60, 255}, 0.0f));
     }
     EndBlendMode();
 }
@@ -565,7 +501,7 @@ static void hud_art(const game_scene *g, Rectangle r, int dir, char side, int wo
     int blink = low && (fmodf(g->time, 0.5f) < 0.25f || flagged);
     int on = active && fmodf(g->time, 0.6f) < 0.3f; /* the active HUD's edge flickers bright */
     Color col = pieces_side_color(side), dark = pieces_side_dark(side);
-    Color light = fx_mix(col, WHITE, 0.55f), deep = fx_mix(dark, BLACK, 0.5f);
+    Color light = fx_mix(col, WHITE, 0.55f);
     Color edge = active ? (on ? light : col) : fx_alpha(col, 0.55f);
     Color slab = {16, 11, 30, 240}, slab_lit = {26, 18, 46, 240};
     int i, j;
@@ -612,7 +548,11 @@ static void hud_art(const game_scene *g, Rectangle r, int dir, char side, int wo
         /* An inner shine on the upper-left facet. */
         for (j = -rad + 3; j < -1; j++)
             px_rect(cx - (rad - abs(j)) + 2, cy + j, 1, 1, fx_alpha(light, 0.5f));
-        px_mark(side, cx - 3, cy - 3, col, light, deep);
+        {
+            const char *mark = side == 'X' ? "badge_x" : "badge_o";
+            ui_icon_draw_flat(mark, (Vector2){cx - 2, cy - 2}, 1.0f, fx_mix(dark, BLACK, 0.5f), 1.0f);
+            ui_icon_draw(mark, (Vector2){cx - 3, cy - 3}, 1.0f, 1.0f);
+        }
     }
 
     /* The name plate, slanted like the slab. */
@@ -685,7 +625,7 @@ static void draw_bar_shards(const game_scene *g, Rectangle r, int dir, char side
     if (!g->over || strcmp(g->reason, "TIMEOUT") != 0 || g->winner != other(side) || t < 0.0f || t > 1.6f)
         return;
     if (t < 0.1f) /* the crack of it */
-        DrawRectangleRec((Rectangle){bar.x - 6, bar.y - 6, bar.width + 12, bar.height + 12}, fade(WHITE, 1.0f - t / 0.1f));
+        DrawRectangleRec((Rectangle){bar.x - 6, bar.y - 6, bar.width + 12, bar.height + 12}, fx_fade(WHITE, 1.0f - t / 0.1f));
     for (k = 0; k < 36; k++) {
         float u = ((float)k + h01(k, 1)) / 36.0f;
         float x0 = bar.x + bar.width * u, y0 = bar.y + bar.height * h01(k, 2);
@@ -694,19 +634,19 @@ static void draw_bar_shards(const game_scene *g, Rectangle r, int dir, char side
         float x = x0 + vx * t, y = y0 + vy * t + 0.5f * 1100.0f * t * t;
         float len = HUD_PIX * (float)(1 + (int)(h01(k, 5) * 2.99f));
         float ang = (h01(k, 6) - 0.5f) * 1100.0f * t;
-        float a = clamp01(1.0f - (t - 0.8f) / 0.6f);
+        float a = fx_clamp01(1.0f - (t - 0.8f) / 0.6f);
         int kind = k % 4;
         Color c = kind == 0 ? col : (kind == 1 ? (Color){10, 6, 18, 255} : (kind == 2 ? fx_mix(col, WHITE, 0.5f) : UI_CORAL));
         float th = kind == 1 ? len : HUD_PIX;
-        DrawRectanglePro((Rectangle){x - 2, y + 2, len, th}, (Vector2){len / 2, th / 2}, ang, fade(UI_INK, a * 0.8f));
-        DrawRectanglePro((Rectangle){x, y, len, th}, (Vector2){len / 2, th / 2}, ang, fade(c, a));
+        DrawRectanglePro((Rectangle){x - 2, y + 2, len, th}, (Vector2){len / 2, th / 2}, ang, fx_fade(UI_INK, a * 0.8f));
+        DrawRectanglePro((Rectangle){x, y, len, th}, (Vector2){len / 2, th / 2}, ang, fx_fade(c, a));
     }
     for (k = 0; k < 14 && t < 0.35f; k++) { /* sparks */
         float an = h01(k, 7) * 2.0f * PI, sp = 200.0f + 320.0f * h01(k, 8), q = t / 0.35f;
         Vector2 p0 = {bar.x + bar.width * h01(k, 9), bar.y + bar.height / 2.0f};
         Vector2 head = {p0.x + cosf(an) * sp * t, p0.y + sinf(an) * sp * t};
         Vector2 tail = {head.x - cosf(an) * 10.0f * (1.0f - q), head.y - sinf(an) * 10.0f * (1.0f - q)};
-        DrawLineEx(tail, head, UI_PX, fade(k % 2 ? WHITE : UI_CORAL, 1.0f - q));
+        DrawLineEx(tail, head, UI_PX, fx_fade(k % 2 ? WHITE : UI_CORAL, 1.0f - q));
     }
 }
 
@@ -717,18 +657,13 @@ float game_gray(const game_scene *g)
     if (!g->over || !(draw || strcmp(g->reason, "TIMEOUT") == 0))
         return 0.0f;
     s = g->time - g->over_time;
-    in = ease_out_cubic((s - 0.25f) / 0.5f);                       /* after the bar has burst */
-    out = clamp01((s - TTT_ROUND_END_MS / 1000.0f) / 0.25f);      /* color back for the panel */
+    in = fx_ease_out((s - 0.25f) / 0.5f);                       /* after the bar has burst */
+    out = fx_clamp01((s - TTT_ROUND_END_MS / 1000.0f) / 0.25f);      /* color back for the panel */
     return in * (1.0f - out);
 }
 
-/* One HUD's text, over its art. */
-static const char *const TROPHY[7] = {"hhhhh", "#####", "#####", ".###.", "..#..", "..#..", ".###."};
-static const Color TROPHY_COLORS[2] = {{255, 200, 92, 255}, {255, 236, 168, 255}};
-static const ui_icon TROPHY_ICON = {TROPHY, 7, "#h", TROPHY_COLORS, "trophy"};
-
-/* The record line under a name, in the small pixel font: a gold trophy and
- * the rating, then wins / losses / draws as a count and a colored letter
+/* The record line under a name, in the small font: a gold trophy and the
+ * rating, then wins / losses / draws as a count and a colored letter
  * (3W 1L 0D). Centered on cx, top at y. */
 static void hud_record(const player_profile *p, float cx, float y)
 {
@@ -750,7 +685,7 @@ static void hud_record(const player_profile *p, float cx, float y)
     x = ui_snap(cx - w / 2.0f);
     y = ui_snap(y);
 
-    ui_icon_draw(&TROPHY_ICON, (Vector2){x, y}, 2.0f, 1.0f);   /* 2 px pixels, the small font's size */
+    ui_icon_draw("trophy", (Vector2){x, y}, 2.0f, 1.0f);   /* 2 px pixels, the small font's size */
     x += 5 * 2.0f + P;
     ui_draw_text(f, rating, (Vector2){x, y}, S, 0, UI_GOLD);
     x += ui_measure_text(f, rating, S, 0).x;
@@ -763,6 +698,7 @@ static void hud_record(const player_profile *p, float cx, float y)
     }
 }
 
+/* One HUD's text, over its art. */
 static void hud_text(const game_scene *g, Rectangle r, int dir, const char *tag,
                      const player_profile *p, char side)
 {
@@ -773,7 +709,7 @@ static void hud_text(const game_scene *g, Rectangle r, int dir, const char *tag,
     float beat = side == g->you_side ? heartbeat(g, NULL) : 0.0f;
     /* Running low it goes red over the first second; yours lights up on each heartbeat. */
     Color tcol = flagged ? CLOCK_RED : ColorLerp(active ? WHITE : (Color){170, 160, 200, 255}, CLOCK_RED,
-                                                 clamp01(clock_strain(g, side) * LOW_TIME));
+                                                 fx_clamp01(clock_strain(g, side) * LOW_TIME));
     int sx, sy;
     tcol = ColorLerp(tcol, WHITE, 0.45f * beat);
     clock_shake(g, side, 30, &sx, &sy);
@@ -781,7 +717,7 @@ static void hud_text(const game_scene *g, Rectangle r, int dir, const char *tag,
     char nick[sizeof p->nick + 2];
     size_t n;
 
-    /* The name, in the small pixel font to fit the plate; cut short with a dot if it's long. */
+    /* The name, in the small font to fit the plate; cut short with a dot if it's long. */
     snprintf(nick, sizeof nick, "%s", p->nick[0] ? p->nick : "-");
     for (n = strlen(nick); n > 1 && ui_measure_text(ui_font(), nick, 15.0f, 0).x > (HW - 30) * HUD_PIX; n--) {
         nick[n - 2] = '.';
@@ -842,14 +778,14 @@ static void draw_round_banner(const game_scene *g)
     Rectangle v = backdrop_view();
     float size = 30.0f, tw = ui_measure_text(ui_font(), text, size, size / 10.0f).x;
     int rows = 17, cham = 5, w = (int)ceilf(tw / BP) + 14, strip = 4;
-    float drop = -60.0f * (1.0f - ease_out_cubic(g->time / 0.35f)); /* lowers in as the round starts */
+    float drop = -60.0f * (1.0f - fx_ease_out(g->time / 0.35f)); /* lowers in as the round starts */
     float x0 = floorf((SCREEN_W - (float)w * BP) / 2.0f / BP) * BP, y0 = floorf(drop / BP) * BP;
     int i;
 
     /* The strip across the top of the window, lit along its lower edge. */
     DrawRectangle((int)v.x, (int)v.y, (int)v.width + 1, (int)(-v.y + strip * BP), (Color){14, 9, 26, 225});
-    DrawRectangle((int)v.x, (int)(strip * BP), (int)v.width + 1, (int)BP, fade(rim, 0.55f));
-    DrawRectangle((int)v.x, (int)((strip + 1) * BP), (int)v.width + 1, (int)BP, fade(UI_INK, 0.8f));
+    DrawRectangle((int)v.x, (int)(strip * BP), (int)v.width + 1, (int)BP, fx_fade(rim, 0.55f));
+    DrawRectangle((int)v.x, (int)((strip + 1) * BP), (int)v.width + 1, (int)BP, fx_fade(UI_INK, 0.8f));
 
     /* The plaque: shadow, rim, then its dark face. */
     bp_plaque(x0 - BP, y0 + BP, v.y, w, rows, cham, 0, UI_INK);
@@ -865,7 +801,7 @@ static void draw_round_banner(const game_scene *g)
     }
     /* A row of stitches near the bottom, and a stud in each chamfer. */
     for (i = cham + 4; i < w - cham - 4; i += 3)
-        bp_rect(x0, y0, i, rows - 4, 1, 1, fade(rim, 0.5f));
+        bp_rect(x0, y0, i, rows - 4, 1, 1, fx_fade(rim, 0.5f));
     bp_rect(x0, y0, 3, rows - 4, 1, 1, rim_hi);
     bp_rect(x0, y0, w - 4, rows - 4, 1, 1, rim_hi);
 
@@ -879,14 +815,14 @@ static void draw_get_ready(const game_scene *g)
     float t = g->time;
     float cy = BOARD.y + BOARD.height / 2.0f;
     if (t < GET_READY) {
-        float k = t / GET_READY, in = ease_out_cubic(t / 0.2f);
-        float pop = 1.0f - ease_out_cubic(t / 0.2f); /* lands big, settles */
-        DrawRectangleRec(BOARD, fade((Color){10, 6, 20, 255}, 0.8f * in));
+        float k = t / GET_READY, in = fx_ease_out(t / 0.2f);
+        float pop = 1.0f - fx_ease_out(t / 0.2f); /* lands big, settles */
+        DrawRectangleRec(BOARD, fx_fade((Color){10, 6, 20, 255}, 0.8f * in));
         ui_shadow_text("GET READY", SCREEN_W / 2.0f, cy - 34.0f - 8.0f * pop, 40.0f + 20.0f * pop, UI_GOLD, in);
         /* A bar running out with the moment. */
-        DrawRectangleRec((Rectangle){BOARD.x + 60, cy + 56, BOARD.width - 120, 8}, fade(UI_INK, in));
+        DrawRectangleRec((Rectangle){BOARD.x + 60, cy + 56, BOARD.width - 120, 8}, fx_fade(UI_INK, in));
         DrawRectangleRec((Rectangle){BOARD.x + 60, cy + 56, (BOARD.width - 120) * (1.0f - k), 8},
-                         fade(UI_GOLD, in));
+                         fx_fade(UI_GOLD, in));
         ui_shadow_text(g->both_sides ? "X MOVES FIRST"
                                      : (g->you_side == 'X' ? "YOU MOVE FIRST" : "FOE MOVES FIRST"),
                        SCREEN_W / 2.0f, cy + 76.0f, 12.0f, UI_CREAM, in);
@@ -911,15 +847,15 @@ static void draw_board(const game_scene *g)
         float pulse = 0.5f + 0.5f * sinf(g->time * 6.0f);
         Rectangle o = {BOARD.x - 6, BOARD.y - 6, BOARD.width + 12, BOARD.height + 12};
         DrawRectangleLinesEx((Rectangle){o.x - 6, o.y - 6, o.width + 12, o.height + 12}, 3.0f,
-                             fade(col, (0.15f + 0.2f * pulse) * run));
-        DrawRectangleLinesEx(o, 6.0f, fade(col, (0.75f + 0.25f * pulse) * run));
+                             fx_fade(col, (0.15f + 0.2f * pulse) * run));
+        DrawRectangleLinesEx(o, 6.0f, fx_fade(col, (0.75f + 0.25f * pulse) * run));
         DrawRectangleLinesEx((Rectangle){o.x, o.y, o.width, 3.0f}, 3.0f,
-                             fade(WHITE, 0.35f * pulse * run)); /* lit top edge */
+                             fx_fade(WHITE, 0.35f * pulse * run)); /* lit top edge */
         /* Pixel corner caps. */
         for (i = 0; i < 4; i++) {
             float cx = i % 2 ? o.x + o.width - 12 : o.x, cy = i / 2 ? o.y + o.height - 12 : o.y;
-            DrawRectangleRec((Rectangle){cx, cy, 12, 12}, fade(fx_mix(col, WHITE, 0.4f), run));
-            DrawRectangleRec((Rectangle){cx + 3, cy + 3, 6, 6}, fade(col, run));
+            DrawRectangleRec((Rectangle){cx, cy, 12, 12}, fx_fade(fx_mix(col, WHITE, 0.4f), run));
+            DrawRectangleRec((Rectangle){cx + 3, cy + 3, 6, 6}, fx_fade(col, run));
         }
     }
 
@@ -927,7 +863,7 @@ static void draw_board(const game_scene *g)
         Rectangle c = cell_rect(i);
         if (g->cells[i] == 'X' || g->cells[i] == 'O') {
             float pop =
-                g->placed_at[i] < 0.0f ? 1.0f : ease_out_cubic((g->time - g->placed_at[i]) / 0.12f);
+                g->placed_at[i] < 0.0f ? 1.0f : fx_ease_out((g->time - g->placed_at[i]) / 0.12f);
             float scale = 1.25f - 0.25f * pop;
             int dim = g->has_line && i != g->line[0] && i != g->line[1] && i != g->line[2];
             pieces_draw_mark(g->cells[i], c, scale, g->placed_at[i] < 0.0f ? 1.0f : pop);
@@ -935,7 +871,7 @@ static void draw_board(const game_scene *g)
              * mark itself would show the board through each of its layers). */
             if (dim)
                 DrawRectangleRec((Rectangle){c.x + 6, c.y + 6, c.width - 12, c.height - 12},
-                                 fade((Color){14, 10, 26, 255}, 0.6f));
+                                 fx_fade((Color){14, 10, 26, 255}, 0.6f));
         } else if (can_move(g) && CheckCollisionPointRec(mouse, c)) {
             /* Preview the move under the mouse. */
             pieces_draw_mark(g->turn, c, 1.0f, 0.3f);
@@ -978,7 +914,7 @@ static void score_burst(Vector2 c, Color col, float t, float a)
             continue;
         x = c.x + cosf(ang) * sp * t;
         y = c.y + sinf(ang) * sp * t + 520.0f * t * t;
-        DrawRectangleRec((Rectangle){ui_snap(x), ui_snap(y), sz, sz}, fade(c2, a * (1.0f - k * k)));
+        DrawRectangleRec((Rectangle){ui_snap(x), ui_snap(y), sz, sz}, fx_fade(c2, a * (1.0f - k * k)));
     }
 }
 
@@ -993,27 +929,27 @@ static void draw_score_tile(Rectangle t, int n, const char *label, Color c, int 
             t.x += ((int)(s * 40.0f) % 2 ? UI_PX : -UI_PX);
     }
     if (gained && k >= 0.0f) {
-        float ring = clamp01(k / 0.35f), grow = ui_snap(18.0f * ease_out_cubic(ring));
+        float ring = fx_clamp01(k / 0.35f), grow = ui_snap(18.0f * fx_ease_out(ring));
         lift = ui_snap(12.0f * expf(-k * 6.0f) * fabsf(cosf(k * 12.0f)));
-        num = ColorLerp(WHITE, c, clamp01(k / 0.35f));
+        num = ColorLerp(WHITE, c, fx_clamp01(k / 0.35f));
         if (ring < 1.0f)
             DrawRectangleLinesEx((Rectangle){t.x - grow, t.y - grow, t.width + 2 * grow, t.height + 2 * grow}, UI_PX,
-                                 fade(c, a * (1.0f - ring)));
+                                 fx_fade(c, a * (1.0f - ring)));
     }
     ui_well(t, c, a);
     if (gained && k >= 0.0f) {   /* the tile stays lit */
         Rectangle o = ui_snap_rect(t);
         DrawRectangleLinesEx((Rectangle){o.x - UI_PX, o.y - UI_PX, o.width + 2 * UI_PX, o.height + 2 * UI_PX}, UI_PX,
-                             fade(c, a * (0.6f + 0.4f * clamp01(1.0f - k / 0.5f))));
-        DrawRectangleRec(o, fade(c, a * 0.10f * (0.6f + 0.4f * sinf(s * 4.0f))));
+                             fx_fade(c, a * (0.6f + 0.4f * fx_clamp01(1.0f - k / 0.5f))));
+        DrawRectangleRec(o, fx_fade(c, a * 0.10f * (0.6f + 0.4f * sinf(s * 4.0f))));
     }
     ui_shadow_text(TextFormat("%d", n), cx, t.y + 18.0f - lift, 30.0f, num, a);
     ui_shadow_text(label, cx, t.y + 54.0f, 14.0f, (Color){200, 190, 230, 255}, a);
 
     if (gained && k >= 0.0f) {
-        float rise = 18.0f * ease_out_cubic(clamp01(k / 0.9f));
-        float pop = 1.0f - ease_out_cubic(clamp01(k / 0.2f));
-        float fa = a * clamp01((1.15f - k) / 0.4f);
+        float rise = 18.0f * fx_ease_out(fx_clamp01(k / 0.9f));
+        float pop = 1.0f - fx_ease_out(fx_clamp01(k / 0.2f));
+        float fa = a * fx_clamp01((1.15f - k) / 0.4f);
         score_burst((Vector2){cx, t.y + 30.0f}, c, k, a);
         if (fa > 0.0f)
             ui_shadow_text("+1", t.x + t.width - 9.0f, t.y - 15.0f - rise - 10.0f * pop, 40.0f + 24.0f * pop,
@@ -1021,30 +957,15 @@ static void draw_score_tile(Rectangle t, int n, const char *label, Color c, int 
     }
 }
 
-/* "<name> WINS" with their mark beside it, shrunk to fit the panel. */
-/* 9x9 pixel X and O for headlines, drawn at the game's pixel size. */
-static const char *const MINI_X[9] = {".##...##.", "#ll#.#ll#", "#fff#fff#", ".#fffff#.", "..#fff#..",
-                                      ".#fffff#.", "#fff#fff#", "#ff#.#ff#", ".##...##."};
-static const char *const MINI_O[9] = {"..#####..", ".#lllll#.", "#ff###ff#", "#f#...#f#", "#f#...#f#",
-                                      "#f#...#f#", "#ff###ff#", ".#fffff#.", "..#####.."};
-
-static const Color MINI_X_COLORS[3] = {{30, 22, 38, 255}, {255, 104, 112, 255}, {255, 180, 170, 255}};
-static const Color MINI_O_COLORS[3] = {{30, 22, 38, 255}, {132, 118, 255, 255}, {206, 198, 255, 255}};
-static const ui_icon MINI_X_ICON = {MINI_X, 9, "#fl", MINI_X_COLORS, "mark_x_small"};
-static const ui_icon MINI_O_ICON = {MINI_O, 9, "#fl", MINI_O_COLORS, "mark_o_small"};
-
-int game_export_icons(const char *dir)
-{
-    return ui_icon_export(&TROPHY_ICON, dir) && ui_icon_export(&MINI_X_ICON, dir) && ui_icon_export(&MINI_O_ICON, dir);
-}
-
+/* Their mark in the small size headlines use, with a hard shadow. */
 static void draw_mini_mark(char side, Vector2 at, float a)
 {
-    const ui_icon *icon = side == 'X' ? &MINI_X_ICON : &MINI_O_ICON;
+    const char *icon = side == 'X' ? "mark_x_small" : "mark_o_small";
     ui_icon_draw_flat(icon, (Vector2){at.x - UI_PX, at.y + UI_PX}, UI_PX, UI_INK, a);
     ui_icon_draw(icon, at, UI_PX, a);
 }
 
+/* "<name> WINS" with their mark beside it, shrunk to fit the panel. */
 static void draw_winner(const game_scene *g, const player_profile *you, const player_profile *foe,
                         float cx, float y, float max_w, float a)
 {
@@ -1082,7 +1003,7 @@ static void draw_rematch_status(const game_scene *g, const player_profile *foe, 
     if (you_in && foe_in) {
         ui_shadow_text("BOTH IN!", cx, y, 12.0f, UI_GOLD, a);
     } else if (you_in) {
-        ui_shadow_text(TextFormat("WAITING FOR %s%s", shown, dots(g->time)), cx, y, 12.0f, UI_CREAM, a);
+        ui_shadow_text(TextFormat("WAITING FOR %s%s", shown, ui_dots(g->time)), cx, y, 12.0f, UI_CREAM, a);
     } else {
         c = ColorLerp(UI_GOLD, WHITE, 0.5f + 0.5f * sinf(g->time * 8.0f));
         ui_shadow_text(TextFormat("%s WANTS A REMATCH!", shown), cx, y, 12.0f, c, a);
@@ -1092,16 +1013,16 @@ static void draw_rematch_status(const game_scene *g, const player_profile *foe, 
 static void draw_round_panel(const game_scene *g, const player_profile *you, const player_profile *foe)
 {
     Font font = ui_font();
-    float s = since_panel(g), a = clamp01(s / 0.2f);
-    float slide = 24.0f * (1.0f - ease_out_cubic(s / 0.25f));
+    float s = since_panel(g), a = fx_clamp01(s / 0.2f);
+    float slide = 24.0f * (1.0f - fx_ease_out(s / 0.25f));
     Rectangle p = {PANEL.x, PANEL.y + slide, PANEL.width, PANEL.height};
     float cx = p.x + p.width / 2.0f;
-    float left = TTT_REMATCH_MS / 1000.0f - s, k = clamp01(left / (TTT_REMATCH_MS / 1000.0f));
+    float left = TTT_REMATCH_MS / 1000.0f - s, k = fx_clamp01(left / (TTT_REMATCH_MS / 1000.0f));
 
     if (s < 0.0f || g->hide_panel)
         return;
     /* Dim the board behind it. */
-    DrawRectangleRec(backdrop_view(), fade((Color){8, 4, 18, 255}, 0.55f * a));
+    DrawRectangleRec(backdrop_view(), fx_fade((Color){8, 4, 18, 255}, 0.55f * a));
     {
         Color accent = g->winner ? pieces_side_color(g->winner) : (Color){150, 140, 190, 255};
         const char *verdict = !g->winner ? "DRAW" : g->winner == g->you_side ? "VICTORY" : "DEFEAT";
@@ -1136,7 +1057,7 @@ static void draw_round_panel(const game_scene *g, const player_profile *you, con
                 float pulse = 0.5f + 0.5f * sinf(g->time * 8.0f);
                 Rectangle o = ui_snap_rect(b);
                 DrawRectangleLinesEx((Rectangle){o.x - 2 * UI_PX, o.y - 2 * UI_PX, o.width + 4 * UI_PX, o.height + 4 * UI_PX},
-                                     UI_PX, fade(UI_GOLD, a * (0.4f + 0.6f * pulse)));
+                                     UI_PX, fx_fade(UI_GOLD, a * (0.4f + 0.6f * pulse)));
             }
             ui_button(b, "REMATCH", font, 15.0f, NULL, (Color){92, 200, 124, 255}, (Color){36, 120, 70, 255}, a);
         }
@@ -1151,10 +1072,10 @@ static void draw_round_panel(const game_scene *g, const player_profile *you, con
     /* Time left to choose. */
     {
         Rectangle bar = ui_snap_rect((Rectangle){p.x + 24.0f, p.y + 294.0f, p.width - 48.0f, 6.0f});
-        DrawRectangleRec((Rectangle){bar.x - UI_PX, bar.y + UI_PX, bar.width, bar.height}, fade(UI_INK, a));
-        DrawRectangleRec(bar, fade((Color){30, 24, 50, 230}, a));
+        DrawRectangleRec((Rectangle){bar.x - UI_PX, bar.y + UI_PX, bar.width, bar.height}, fx_fade(UI_INK, a));
+        DrawRectangleRec(bar, fx_fade((Color){30, 24, 50, 230}, a));
         DrawRectangleRec((Rectangle){bar.x, bar.y, ui_snap(bar.width * k), bar.height},
-                         fade(left < 3.0f ? UI_CORAL : UI_GOLD, a));
+                         fx_fade(left < 3.0f ? UI_CORAL : UI_GOLD, a));
     }
     if (!g->set_over)
         draw_rematch_status(g, foe, cx, p.y + 312.0f, a);

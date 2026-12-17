@@ -14,8 +14,6 @@
 void stats_draw(const player_profile *p, Rectangle r, float time, float alpha);
 /* The same block a size down (2 px icons, smaller text), for the match-found cards. */
 void stats_draw_compact(const player_profile *p, Rectangle r, float time, float alpha);
-
-/* Writes the stat icons to dir/icons/ (see ui_icon_export). 1 on success. */
-int stats_export_icons(const char *dir);
+void stats_unload(void);
 
 #endif

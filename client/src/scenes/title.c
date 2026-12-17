@@ -5,6 +5,7 @@
 
 #include "audio/sfx.h"
 #include "gfx/backdrop.h"
+#include "gfx/fx.h"
 #include "gfx/pieces.h"
 #include "gfx/ui.h"
 #include "rlgl.h"
@@ -52,14 +53,6 @@
 #define UI_FADE     0.35f
 #define INTRO_END   (UI_AT + UI_FADE)
 
-/* ---- Colors ---------------------------------------------------------------- */
-
-static const Color INK      = { 30, 22, 38, 255 };   /* outlines + shadows, like the logo */
-static const Color CREAM    = { 255, 240, 226, 255 };
-static const Color CORAL    = { 236, 104, 104, 255 };
-static const Color PLUM     = { 122, 38, 92, 255 };
-static const Color LAVENDER = { 150, 140, 255, 255 };
-
 static const Rectangle FIELD  = { FIELD_X, FIELD_Y, FIELD_W, FIELD_H };
 static const Rectangle BUTTON = { FIELD_X, BUTTON_Y, FIELD_W, BUTTON_H };
 
@@ -72,21 +65,6 @@ static Texture2D load_art(const char *path)
     GenTextureMipmaps(&tex);
     SetTextureFilter(tex, TEXTURE_FILTER_TRILINEAR);
     return tex;
-}
-
-static float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
-static float ease_out_cubic(float t) { t = 1.0f - t; return 1.0f - t * t * t; }
-
-static Color fade(Color c, float a) { c.a = (unsigned char)((float)c.a * clamp01(a)); return c; }
-
-static Color mix(Color a, Color b, float t)
-{
-    Color c;
-    c.r = (unsigned char)(a.r + (b.r - a.r) * t);
-    c.g = (unsigned char)(a.g + (b.g - a.g) * t);
-    c.b = (unsigned char)(a.b + (b.b - a.b) * t);
-    c.a = (unsigned char)(a.a + (b.a - a.a) * t);
-    return c;
 }
 
 static int is_nick_char(int ch)
@@ -109,15 +87,8 @@ static void say(title_scene *t, const char *message, int shake)
         t->shake = 0.35f;
 }
 
-static void draw_font_centered(Font font, const char *text, float cx, float y, float size, float spacing, Color color)
+static void draw_centered(Font font, const char *text, float cx, float y, float size, float spacing, Color color)
 {
-    Vector2 m = ui_measure_text(font, text, size, spacing);
-    ui_draw_text(font, text, (Vector2){ floorf(cx - m.x / 2), floorf(y) }, size, spacing, color);
-}
-
-static void draw_text_centered(const char *text, float cx, float y, float size, float spacing, Color color)
-{
-    Font font = ui_font();
     Vector2 m = ui_measure_text(font, text, size, spacing);
     ui_draw_text(font, text, (Vector2){ floorf(cx - m.x / 2), floorf(y) }, size, spacing, color);
 }
@@ -125,7 +96,7 @@ static void draw_text_centered(const char *text, float cx, float y, float size, 
 /* ---- Intro + idle animation ------------------------------------------------ */
 
 /* 1 when a word has landed, 0 before it starts. */
-static float word_progress(float time, float start) { return clamp01((time - start) / WORD_SLAM); }
+static float word_progress(float time, float start) { return fx_clamp01((time - start) / WORD_SLAM); }
 
 /* Short screen shake right after each logo word lands. */
 static Vector2 impact_shake(float time)
@@ -178,7 +149,7 @@ static void draw_logo_word(Texture2D tex, float y_offset, float time, float star
     float p = logo_word_rect(tex, y_offset, time, start, pulse, &dst);
     if (p > 0.0f)
         DrawTexturePro(tex, (Rectangle){ 0, 0, (float)tex.width, (float)tex.height }, dst,
-                       (Vector2){ 0, 0 }, 0.0f, fade(WHITE, p * 2.5f));
+                       (Vector2){ 0, 0 }, 0.0f, fx_fade(WHITE, p * 2.5f));
 }
 
 /* A four-cornered piece of a texture (corners in image pixels: top-left,
@@ -207,7 +178,7 @@ static void draw_tick_sliced(const title_scene *t)
     float w = (float)tex.width, h = (float)tex.height;
     float yl = CUT_Y0, yr = CUT_Y0 + CUT_SLOPE * w;
     float since = t->time - (TICK_AT + WORD_SLAM + SLICE_DELAY);
-    float slide = SLICE_DIST * ease_out_cubic(clamp01(since / SLICE_LEN));
+    float slide = SLICE_DIST * fx_ease_out(fx_clamp01(since / SLICE_LEN));
     float n = sqrtf(1.0f + CUT_SLOPE * CUT_SLOPE);
     const Vector2 top[4] = { { 0, 0 }, { 0, yl }, { w, yr }, { w, 0 } };
     const Vector2 bottom[4] = { { 0, yl }, { 0, h }, { w, h }, { w, yr } };
@@ -221,8 +192,8 @@ static void draw_tick_sliced(const title_scene *t)
     /* Down the slope is left along the cut. */
     off = (Vector2){ -slide / n * k, -CUT_SLOPE * slide / n * k };
 
-    draw_texture_piece(tex, dst, bottom, (Vector2){ 0, 0 }, fade(WHITE, p * 2.5f));
-    draw_texture_piece(tex, dst, top, off, fade(WHITE, p * 2.5f));
+    draw_texture_piece(tex, dst, bottom, (Vector2){ 0, 0 }, fx_fade(WHITE, p * 2.5f));
+    draw_texture_piece(tex, dst, top, off, fx_fade(WHITE, p * 2.5f));
 
     flash = since >= 0.0f && since < HIT_FLASH ? 1.0f - since / HIT_FLASH : 0.0f;
     if (flash > 0.0f) {
@@ -230,10 +201,10 @@ static void draw_tick_sliced(const title_scene *t)
         Vector2 a = { dst.x - 30.0f, dst.y + (yl - CUT_SLOPE * 30.0f / k) * k };
         Vector2 b = { dst.x + dst.width + 30.0f, dst.y + (yr + CUT_SLOPE * 30.0f / k) * k };
         BeginBlendMode(BLEND_ADDITIVE);
-        draw_texture_piece(tex, dst, bottom, (Vector2){ 0, 0 }, fade(WHITE, 0.55f * flash));
-        draw_texture_piece(tex, dst, top, off, fade(WHITE, 0.55f * flash));
+        draw_texture_piece(tex, dst, bottom, (Vector2){ 0, 0 }, fx_fade(WHITE, 0.55f * flash));
+        draw_texture_piece(tex, dst, top, off, fx_fade(WHITE, 0.55f * flash));
         EndBlendMode();
-        DrawLineEx(a, b, 4.0f * flash + 1.0f, fade(WHITE, flash));
+        DrawLineEx(a, b, 4.0f * flash + 1.0f, fx_fade(WHITE, flash));
     }
 }
 
@@ -248,10 +219,10 @@ static void draw_tock_smashed(const title_scene *t)
 
     if (p <= 0.0f)
         return;
-    DrawTexturePro(tex, src, dst, (Vector2){ 0, 0 }, 0.0f, fade(WHITE, p * 2.5f));
+    DrawTexturePro(tex, src, dst, (Vector2){ 0, 0 }, 0.0f, fx_fade(WHITE, p * 2.5f));
     if (since >= 0.0f && since < HIT_FLASH) {
         BeginBlendMode(BLEND_ADDITIVE);
-        DrawTexturePro(tex, src, dst, (Vector2){ 0, 0 }, 0.0f, fade(WHITE, 0.6f * (1.0f - since / HIT_FLASH)));
+        DrawTexturePro(tex, src, dst, (Vector2){ 0, 0 }, 0.0f, fx_fade(WHITE, 0.6f * (1.0f - since / HIT_FLASH)));
         EndBlendMode();
     }
 }
@@ -260,7 +231,7 @@ static void draw_tock_smashed(const title_scene *t)
  * they've slid in, 0..1. */
 static float character_rects(const title_scene *t, Rectangle *k, Rectangle *sm)
 {
-    float in = ease_out_cubic(clamp01((t->time - FOES_IN) / FOES_SLIDE));
+    float in = fx_ease_out(fx_clamp01((t->time - FOES_IN) / FOES_SLIDE));
     Rectangle v = backdrop_view();
 
     /* A window wider than the canvas has free space at the sides. Use it:
@@ -268,7 +239,7 @@ static float character_rects(const title_scene *t, Rectangle *k, Rectangle *sm)
      * bigger, feet planted near the bottom. At the canvas's own shape
      * (room = 0) this is the original layout. */
     float spare = fmaxf(0.0f, (v.width - SCREEN_W) / 2.0f);
-    float room = clamp01(spare / 320.0f);
+    float room = fx_clamp01(spare / 320.0f);
     float shift = 0.35f * fminf(spare, 320.0f);
     float kh = KNIGHT_H * (1.0f + 0.18f * room), sh = SAMURAI_H * (1.0f + 0.12f * room);
     float kw = (float)t->knight.width * kh / (float)t->knight.height;
@@ -372,16 +343,16 @@ static void draw_name_field(const title_scene *t, float a)
     Vector2 m;
     float tx, ty;
 
-    draw_text_centered("ENTER YOUR NAME", SCREEN_W / 2.0f, FIELD_Y - 27.0f, 15.0f, 0.0f, fade(CREAM, a));
+    draw_centered(ui_font(), "ENTER YOUR NAME", SCREEN_W / 2.0f, FIELD_Y - 27.0f, 15.0f, 0.0f, fx_fade(UI_CREAM, a));
 
-    DrawRectangleRec((Rectangle){ box.x - 5, box.y + 5, box.width, box.height }, fade(INK, a));
-    DrawRectangleRec(box, fade((Color){ 20, 14, 34, 255 }, a));
-    DrawRectangleLinesEx(box, 3.0f, fade(t->shake > 0.0f ? CORAL : LAVENDER, a));
+    DrawRectangleRec((Rectangle){ box.x - 5, box.y + 5, box.width, box.height }, fx_fade(UI_INK, a));
+    DrawRectangleRec(box, fx_fade((Color){ 20, 14, 34, 255 }, a));
+    DrawRectangleLinesEx(box, 3.0f, fx_fade(t->shake > 0.0f ? UI_CORAL : UI_LAVENDER, a));
 
     if (t->nick_len == 0) {
         m = ui_measure_text(font, "nickname", 15.0f, 0.0f);
         ui_draw_text(font, "nickname", (Vector2){ box.x + 18, floorf(box.y + (box.height - m.y) / 2) },
-                   15.0f, 0.0f, fade((Color){ 150, 140, 190, 255 }, a * 0.6f));
+                   15.0f, 0.0f, fx_fade((Color){ 150, 140, 190, 255 }, a * 0.6f));
         m.x = 0.0f;
     } else {
         /* Long names drop to a smaller size so all 16 characters fit. */
@@ -392,26 +363,26 @@ static void draw_name_field(const title_scene *t, float a)
             m = ui_measure_text(font, t->nick, size, spacing);
         }
         ui_draw_text(font, t->nick, (Vector2){ box.x + 18, floorf(box.y + (box.height - m.y) / 2) },
-                   size, spacing, fade(WHITE, a));
+                   size, spacing, fx_fade(WHITE, a));
     }
 
     /* Blinking caret. */
     tx = box.x + 18 + m.x + (t->nick_len > 0 ? 3.0f : 0.0f);
     ty = ui_snap(box.y + (box.height - 27.0f) / 2);
     if (fmodf(t->time, 1.0f) < 0.55f)
-        DrawRectangleRec((Rectangle){ ui_snap(tx), ty, UI_PX, 27.0f }, fade(CORAL, a));
+        DrawRectangleRec((Rectangle){ ui_snap(tx), ty, UI_PX, 27.0f }, fx_fade(UI_CORAL, a));
 
     /* n/16 counter, right side of the box. */
     {
         const char *count = TextFormat("%d/%d", t->nick_len, TTT_MAX_NICK);
         Vector2 cm = ui_measure_text(font, count, 14.0f, 1.0f);
         ui_draw_text(font, count, (Vector2){ box.x + box.width - cm.x - 12, box.y + box.height - cm.y - 8 },
-                   14.0f, 1.0f, fade((Color){ 150, 140, 190, 255 }, a));
+                   14.0f, 1.0f, fx_fade((Color){ 150, 140, 190, 255 }, a));
     }
 
     if (t->message_time > 0.0f)
-        draw_text_centered(t->message, SCREEN_W / 2.0f, FIELD_Y + FIELD_H + 16.0f, 15.0f, 0.0f,
-                           fade(CORAL, a * clamp01(t->message_time * 3.0f)));
+        draw_centered(ui_font(), t->message, SCREEN_W / 2.0f, FIELD_Y + FIELD_H + 16.0f, 15.0f, 0.0f,
+                           fx_fade(UI_CORAL, a * fx_clamp01(t->message_time * 3.0f)));
 }
 
 static void draw_play_button(const title_scene *t, float a)
@@ -421,26 +392,26 @@ static void draw_play_button(const title_scene *t, float a)
     int down = hover && IsMouseButtonDown(MOUSE_BUTTON_LEFT);
     float lift = down ? 0.0f : (hover ? 3.0f : 1.5f);  /* button rises off its shadow */
     Rectangle b = { BUTTON.x + lift, BUTTON.y - lift, BUTTON.width, BUTTON.height };
-    Color top = enabled ? PLUM : (Color){ 70, 60, 84, 255 };
-    Color bottom = enabled ? CORAL : (Color){ 104, 92, 116, 255 };
+    Color top = enabled ? UI_PLUM : (Color){ 70, 60, 84, 255 };
+    Color bottom = enabled ? UI_CORAL : (Color){ 104, 92, 116, 255 };
 
     if (hover) {
-        top = mix(top, WHITE, 0.12f);
-        bottom = mix(bottom, WHITE, 0.12f);
+        top = fx_mix(top, WHITE, 0.12f);
+        bottom = fx_mix(bottom, WHITE, 0.12f);
     }
 
-    DrawRectangleRec((Rectangle){ BUTTON.x - 6, BUTTON.y + 6, BUTTON.width, BUTTON.height }, fade(INK, a));
-    DrawRectangleGradientV((int)b.x, (int)b.y, (int)b.width, (int)b.height, fade(top, a), fade(bottom, a));
+    DrawRectangleRec((Rectangle){ BUTTON.x - 6, BUTTON.y + 6, BUTTON.width, BUTTON.height }, fx_fade(UI_INK, a));
+    DrawRectangleGradientV((int)b.x, (int)b.y, (int)b.width, (int)b.height, fx_fade(top, a), fx_fade(bottom, a));
     /* Lighter band across the lower part, like the stripe on the logo letters. */
     DrawRectangle((int)b.x, (int)(b.y + b.height - 12), (int)b.width, 6,
-                  fade(enabled ? (Color){ 255, 255, 255, 40 } : (Color){ 255, 255, 255, 14 }, a));
-    DrawRectangleLinesEx(b, 3.0f, fade(INK, a));
+                  fx_fade(enabled ? (Color){ 255, 255, 255, 40 } : (Color){ 255, 255, 255, 14 }, a));
+    DrawRectangleLinesEx(b, 3.0f, fx_fade(UI_INK, a));
 
     /* Header font, with a hard drop shadow down-left like the logo letters. */
-    draw_font_centered(t->header_font, "PLAY", b.x + b.width / 2 - 3, b.y + (b.height - PLAY_SIZE) / 2 + 3,
-                       PLAY_SIZE, 6.0f, fade(INK, a));
-    draw_font_centered(t->header_font, "PLAY", b.x + b.width / 2, b.y + (b.height - PLAY_SIZE) / 2,
-                       PLAY_SIZE, 6.0f, fade(enabled ? CREAM : (Color){ 170, 160, 180, 255 }, a));
+    draw_centered(t->header_font, "PLAY", b.x + b.width / 2 - 3, b.y + (b.height - PLAY_SIZE) / 2 + 3,
+                       PLAY_SIZE, 6.0f, fx_fade(UI_INK, a));
+    draw_centered(t->header_font, "PLAY", b.x + b.width / 2, b.y + (b.height - PLAY_SIZE) / 2,
+                       PLAY_SIZE, 6.0f, fx_fade(enabled ? UI_CREAM : (Color){ 170, 160, 180, 255 }, a));
 }
 
 /* Bottom right of the window, which can be past the canvas. */
@@ -461,9 +432,9 @@ static Rectangle settings_button(void)
 static void draw_panel(float a)
 {
     Rectangle panel = ui_snap_rect((Rectangle){ FIELD_X - 26, PANEL_Y, FIELD_W + 52, BUTTON_Y + BUTTON_H + 30 - PANEL_Y });
-    DrawRectangleRec((Rectangle){ panel.x - 9, panel.y + 9, panel.width, panel.height }, fade((Color){ 0, 0, 0, 90 }, a));
-    DrawRectangleRec(panel, fade((Color){ 14, 10, 26, 205 }, a));
-    DrawRectangleLinesEx(panel, UI_PX, fade((Color){ 255, 255, 255, 30 }, a));
+    DrawRectangleRec((Rectangle){ panel.x - 9, panel.y + 9, panel.width, panel.height }, fx_fade((Color){ 0, 0, 0, 90 }, a));
+    DrawRectangleRec(panel, fx_fade((Color){ 14, 10, 26, 205 }, a));
+    DrawRectangleLinesEx(panel, UI_PX, fx_fade((Color){ 255, 255, 255, 30 }, a));
 }
 
 /* ---- Public ---------------------------------------------------------------- */
@@ -589,7 +560,7 @@ int title_update(title_scene *t, float dt)
 void title_draw(const title_scene *t)
 {
     Vector2 shake = impact_shake(t->time);
-    float ui = clamp01((t->time - UI_AT) / UI_FADE);
+    float ui = fx_clamp01((t->time - UI_AT) / UI_FADE);
 
     backdrop_draw(t->time);
 
@@ -609,7 +580,7 @@ void title_draw(const title_scene *t)
         if (!t->credits.open && !t->settings.open) {
             ui_button(settings_button(), "SETTINGS", ui_font(), 15.0f, NULL,
                       pieces_side_dark('O'), pieces_side_color('O'), ui);
-            ui_button(credits_button(), "CREDITS", ui_font(), 15.0f, NULL, PLUM, CORAL, ui);
+            ui_button(credits_button(), "CREDITS", ui_font(), 15.0f, NULL, UI_PLUM, UI_CORAL, ui);
         }
     }
     credits_draw(&t->credits);

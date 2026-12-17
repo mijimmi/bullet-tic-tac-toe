@@ -49,9 +49,10 @@
 #include "scenes/match_found.h"
 #include "gfx/pieces.h"
 #include "gfx/lightning.h"
-#include "gfx/post.h"
-#include "gfx/ui.h"
 #include "gfx/stats.h"
+#include "gfx/post.h"
+#include "gfx/strikes.h"
+#include "gfx/ui.h"
 #include "net/local_server.h"
 #include "net/net_client.h"
 #include "net/profile.h"
@@ -66,9 +67,8 @@ typedef enum {
     SCENE_LOGIN,    /* type nickname, press Play        -> LOGIN, JOIN   */
     SCENE_QUEUE,    /* "finding opponent..."            <- 220 MATCH     */
     SCENE_MATCH,    /* both players, coin flip for X/O  -> READY         */
-    SCENE_GAME,     /* board + both clocks, click cells -> MOVE <cell>   */
+    SCENE_GAME      /* board + both clocks, click cells -> MOVE <cell>   */
                     /* then REMATCH (-> 220 MATCH: ROUND N) or LEAVE     */
-    SCENE_RESULT    /* unused: the round's result shows on the board     */
 } scene;
 
 /* Opens the window bigger than the canvas: most of the screen's height,
@@ -225,13 +225,6 @@ int main(int argc, char **argv)
         for (i = 1; i < argc; i++) {
             if (strcmp(argv[i], "--local") == 0)
                 local = local_server_create((unsigned)time(NULL));
-            if (strcmp(argv[i], "--export-sprites") == 0 && i + 1 < argc) {
-                int ok = pieces_export(argv[i + 1]) && ui_export_icons(argv[i + 1]) &&
-                         stats_export_icons(argv[i + 1]) && queue_export_icons(argv[i + 1]) &&
-                         game_export_icons(argv[i + 1]) && alert_export_icons(argv[i + 1]);
-                printf("%s sprites to %s\n", ok ? "wrote" : "couldn't write", argv[i + 1]);
-                return ok ? 0 : 1;
-            }
             if (strcmp(argv[i], "--server") == 0) {
                 const char *arg, *colon;
                 size_t hl;
@@ -280,6 +273,7 @@ int main(int argc, char **argv)
     settings_load();
     title_load(&title);
     pieces_load();
+    strikes_load();
     lightning_init();
     post_init();
     if (filter_env && filter_env[0] == '0')
@@ -518,7 +512,6 @@ int main(int argc, char **argv)
                         send_line(net, local, "JOIN");
                     break;
                 default:
-                    /* TODO(client): the rest -> update state / scene */
                     break;
                 }
             }
@@ -579,132 +572,130 @@ int main(int argc, char **argv)
                 current = SCENE_LOGIN;
                 whiteout = 0.6f;
             }
-        } else
-        switch (current) {
-        case SCENE_INTRO:
-            if (intro_update(dt)) {
-                current = SCENE_LOGIN;
-                whiteout = 1.0f;
-            }
-            break;
-        case SCENE_LOGIN:
-            if (discovering) {
-                char found[64];
-                int found_port = 0, r;
-
-                title_animate(&title, dt);
-                title.message = "SEARCHING FOR SERVER...";
-                title.message_time = 0.5f;
-                if (IsKeyPressed(KEY_ESCAPE)) {
-                    net_client_discover_cancel(net);
-                    discovering = 0;
-                    title.message_time = 0.0f;
-                    break;
-                }
-                r = net_client_discover_poll(net, found, sizeof found, &found_port);
-                if (r < 0) {
-                    discovering = 0;
-                    title.message_time = 0.0f;
-                    alert_open(&alert, ALERT_NO_SERVER, NULL);
-                } else if (r > 0) {
-                    discovering = 0;
-                    title.message_time = 0.0f;
-                    if (net_client_connect(net, found, found_port) != 0) {
-                        alert_open(&alert, ALERT_NO_SERVER, NULL);
-                    } else {
-                        net_started = 1;
-                        ever_connected = net_client_is_connected(net);
-                        begin_play(net, local, &profile, title.nick, logged_in_as, &login_pending,
-                                   autoplay, &playing_out);
-                    }
-                }
-            } else if (playing_out) {
-                /* The title keeps animating under the slash + smash. */
-                title_animate(&title, dt);
+        } else {
+            switch (current) {
+            case SCENE_INTRO:
                 if (intro_update(dt)) {
-                    playing_out = 0;
-                    current = SCENE_QUEUE;
-                    scene_time = 0.0f;
+                    current = SCENE_LOGIN;
                     whiteout = 1.0f;
                 }
-            } else if (title_update(&title, dt) ||
-                       (autoplay && title.time > 2.0f && title.nick_len == 0)) {
-                if (title.nick_len == 0) {   /* TTT_AUTOPLAY */
-                    strcpy(title.nick, "Tester");
-                    title.nick_len = (int)strlen(title.nick);
-                }
-                /* Back from the queue with a different name: the server takes
-                 * LOGIN only once per connection, so close it (the server
-                 * sees the disconnect) and start a fresh one for the new name.
-                 * Same name: just JOIN again. */
-                if (logged_in_as[0] && strcmp(logged_in_as, title.nick) != 0) {
-                    if (!local) {   /* the local referee takes a new LOGIN from the lobby */
-                        net_client_destroy(net);
-                        net = net_client_create();
-                        net_started = 0;
-                        ever_connected = 0;
-                    }
-                    logged_in_as[0] = '\0';
-                }
-                /* First Play, or after a drop / name change: connect to --server
-                 * or start non-blocking discovery. Autoplay without --server
-                 * runs its offline demo without touching the network. */
-                if (!local && !net_started && !(autoplay && !server_host[0])) {
-                    if (server_host[0]) {
-                        if (net_client_connect(net, server_host, server_port) != 0) {
-                            alert_open(&alert, ALERT_NO_SERVER, NULL);
-                            alert.by_address = 1;
-                            break;
-                        }
-                        net_started = 1;
-                        ever_connected = net_client_is_connected(net);
-                    } else {
-                        if (net_client_discover_start(net, DISCOVER_TIMEOUT_MS) != 0) {
-                            alert_open(&alert, ALERT_NO_SERVER, NULL);
-                            break;
-                        }
-                        discovering = 1;
-                        title.message = "SEARCHING FOR SERVER...";
-                        title.message_time = 0.5f;
+                break;
+            case SCENE_LOGIN:
+                if (discovering) {
+                    char found[64];
+                    int found_port = 0, r;
+
+                    title_animate(&title, dt);
+                    title.message = "SEARCHING FOR SERVER...";
+                    title.message_time = 0.5f;
+                    if (IsKeyPressed(KEY_ESCAPE)) {
+                        net_client_discover_cancel(net);
+                        discovering = 0;
+                        title.message_time = 0.0f;
                         break;
                     }
+                    r = net_client_discover_poll(net, found, sizeof found, &found_port);
+                    if (r < 0) {
+                        discovering = 0;
+                        title.message_time = 0.0f;
+                        alert_open(&alert, ALERT_NO_SERVER, NULL);
+                    } else if (r > 0) {
+                        discovering = 0;
+                        title.message_time = 0.0f;
+                        if (net_client_connect(net, found, found_port) != 0) {
+                            alert_open(&alert, ALERT_NO_SERVER, NULL);
+                        } else {
+                            net_started = 1;
+                            ever_connected = net_client_is_connected(net);
+                            begin_play(net, local, &profile, title.nick, logged_in_as, &login_pending,
+                                       autoplay, &playing_out);
+                        }
+                    }
+                } else if (playing_out) {
+                    /* The title keeps animating under the slash + smash. */
+                    title_animate(&title, dt);
+                    if (intro_update(dt)) {
+                        playing_out = 0;
+                        current = SCENE_QUEUE;
+                        scene_time = 0.0f;
+                        whiteout = 1.0f;
+                    }
+                } else if (title_update(&title, dt) ||
+                           (autoplay && title.time > 2.0f && title.nick_len == 0)) {
+                    if (title.nick_len == 0) {   /* TTT_AUTOPLAY */
+                        strcpy(title.nick, "Tester");
+                        title.nick_len = (int)strlen(title.nick);
+                    }
+                    /* Back from the queue with a different name: the server takes
+                     * LOGIN only once per connection, so close it (the server
+                     * sees the disconnect) and start a fresh one for the new name.
+                     * Same name: just JOIN again. */
+                    if (logged_in_as[0] && strcmp(logged_in_as, title.nick) != 0) {
+                        if (!local) {   /* the local referee takes a new LOGIN from the lobby */
+                            net_client_destroy(net);
+                            net = net_client_create();
+                            net_started = 0;
+                            ever_connected = 0;
+                        }
+                        logged_in_as[0] = '\0';
+                    }
+                    /* First Play, or after a drop / name change: connect to --server
+                     * or start non-blocking discovery. Autoplay without --server
+                     * runs its offline demo without touching the network. */
+                    if (!local && !net_started && !(autoplay && !server_host[0])) {
+                        if (server_host[0]) {
+                            if (net_client_connect(net, server_host, server_port) != 0) {
+                                alert_open(&alert, ALERT_NO_SERVER, NULL);
+                                alert.by_address = 1;
+                                break;
+                            }
+                            net_started = 1;
+                            ever_connected = net_client_is_connected(net);
+                        } else {
+                            if (net_client_discover_start(net, DISCOVER_TIMEOUT_MS) != 0) {
+                                alert_open(&alert, ALERT_NO_SERVER, NULL);
+                                break;
+                            }
+                            discovering = 1;
+                            title.message = "SEARCHING FOR SERVER...";
+                            title.message_time = 0.5f;
+                            break;
+                        }
+                    }
+                    begin_play(net, local, &profile, title.nick, logged_in_as, &login_pending, autoplay,
+                               &playing_out);
                 }
-                begin_play(net, local, &profile, title.nick, logged_in_as, &login_pending, autoplay,
-                           &playing_out);
+                break;
+            case SCENE_QUEUE:
+                if (queue_update()) {
+                    send_line(net, local, "LEAVE");
+                    current = SCENE_LOGIN;
+                    whiteout = 0.6f;
+                }
+                break;
+            case SCENE_MATCH:
+                if (match_found_update(&mf, dt, &auto_ready))
+                    send_line(net, local, "READY");
+                break;
+            case SCENE_GAME: {
+                int cell = -1;
+                match_found_animate(&mf, dt);   /* lets the backdrop push finish */
+                switch (game_update(&game, dt, &cell)) {
+                case GAME_MOVE:
+                    send_line(net, local, TextFormat("MOVE %d", cell));
+                    break;
+                case GAME_REMATCH:
+                    send_line(net, local, "REMATCH");
+                    break;
+                case GAME_LEAVE:
+                    send_line(net, local, "LEAVE");
+                    break;
+                default:
+                    break;
+                }
+                break;
             }
-            break;
-        case SCENE_QUEUE:
-            if (queue_update()) {
-                send_line(net, local, "LEAVE");
-                current = SCENE_LOGIN;
-                whiteout = 0.6f;
             }
-            break;
-        case SCENE_MATCH:
-            if (match_found_update(&mf, dt, &auto_ready))
-                send_line(net, local, "READY");
-            break;
-        case SCENE_GAME: {
-            int cell = -1;
-            match_found_animate(&mf, dt);   /* lets the backdrop push finish */
-            switch (game_update(&game, dt, &cell)) {
-            case GAME_MOVE:
-                send_line(net, local, TextFormat("MOVE %d", cell));
-                break;
-            case GAME_REMATCH:
-                send_line(net, local, "REMATCH");
-                break;
-            case GAME_LEAVE:
-                send_line(net, local, "LEAVE");
-                break;
-            default:
-                break;
-            }
-            break;
-        }
-        case SCENE_RESULT:
-            /* TODO(client) */
-            break;
         }
 
         /* The menu's music comes in once the logo has landed, muffled behind
@@ -724,7 +715,6 @@ int main(int argc, char **argv)
             music_update(want, title.credits.open, dt);
         }
 
-        /* Your side owns the backdrop from the coin flip into the game. */
         {
             /* Your side's color takes the backdrop on the match-found screen and
              * keeps it through the game. Readied before it got all the way
@@ -776,9 +766,6 @@ int main(int argc, char **argv)
             game.hide_panel = alert.kind != ALERT_NONE;
             game_draw(&game, &profile, &foe);
             break;
-        case SCENE_RESULT:
-            /* TODO(client) */
-            break;
         }
         alert_draw(&alert);
 
@@ -807,6 +794,8 @@ int main(int argc, char **argv)
     lightning_unload();
     title_unload(&title);
     pieces_unload();
+    stats_unload();
+    match_found_unload();
     ui_font_unload();
     ui_icons_unload();
     music_unload();

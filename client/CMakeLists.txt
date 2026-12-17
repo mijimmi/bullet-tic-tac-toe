@@ -34,7 +34,7 @@ add_executable(ttt_client
     src/gfx/strikes.c         # slash / hammer effects on the board, and breaking it
     src/gfx/ui.c              # shared menu look: palette, pixel icons, buttons
     src/gfx/stats.c           # streak / wins / draws / losses row
-    src/gfx/pieces.c          # board + X / O art (placeholders until the PNGs exist)
+    src/gfx/pieces.c          # the board and the X / O marks
     src/audio/sfx.c           # sound effects and how loud each one plays
     src/audio/music.c         # menu, queue and match music: the track list, fades
     src/net/net_client.c      # discovery + TCP (never includes raylib.h)

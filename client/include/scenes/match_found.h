@@ -55,6 +55,7 @@ float match_found_takeover(const match_found *m);
 /* Moves the screen's clock on without input (for after it closes). */
 void match_found_animate(match_found *m, float dt);
 
+void match_found_unload(void);
 void match_found_draw(const match_found *m, const player_profile *you, const player_profile *foe, int auto_ready);
 
 #endif

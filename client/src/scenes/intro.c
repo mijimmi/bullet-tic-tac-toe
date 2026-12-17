@@ -120,8 +120,6 @@ static fx_layer layer;
 static void glow_begin(void) { if (!overlay) BeginBlendMode(BLEND_ADDITIVE); }
 static void glow_end(void) { if (!overlay) EndBlendMode(); }
 
-static float ease_out(float p) { p = 1.0f - fx_clamp01(p); return 1.0f - p * p * p; }
-
 static Vector2 bez(const slash *s, float u)
 {
     float v = 1.0f - u;
@@ -431,7 +429,7 @@ static void shape_cut(const slash *s, cut_shape *c)
     c->on = t >= s->at;
     if (!c->on)
         return;
-    c->head = ease_out((t - s->at) / SWEEP);
+    c->head = fx_ease_out((t - s->at) / SWEEP);
     c->k = slash_heat(s);
     c->body = fx_mix(RED_EMBER, BLADE, fx_clamp01((c->k - 0.3f) / 0.4f));
     for (i = 0; i <= SLASH_PTS; i++) {
@@ -515,7 +513,7 @@ static void draw_slashes(void)
             float p = (t - s->at - SWEEP) / 0.14f;
             if (p < 1.0f) {
                 Vector2 ta = bez_tangent(s, 0.0f), tb = bez_tangent(s, 1.0f);
-                float len = 110.0f * ease_out(p);
+                float len = 110.0f * fx_ease_out(p);
                 Vector2 ext_a[2] = { s->a, { s->a.x - ta.x * len, s->a.y - ta.y * len } };
                 Vector2 ext_b[2] = { s->b, { s->b.x + tb.x * len, s->b.y + tb.y * len } };
                 fx_ink(&layer, ext_a, 0, 1, 0.5f, fx_alpha(WHITE, 1.0f - p));
@@ -543,7 +541,7 @@ static void draw_charge(void)
 {
     float p = (t - CHARGE_AT) / (SMASH_AT - CHARGE_AT);
     Vector2 c = fx_to(&layer, (Vector2){ CENTER_X, CENTER_Y });
-    float r = (270.0f - 150.0f * ease_out(p)) / PIX;
+    float r = (270.0f - 150.0f * fx_ease_out(p)) / PIX;
     int i;
     if (p <= 0.0f || p >= 1.0f)
         return;
@@ -563,7 +561,7 @@ static void draw_shockwaves(void)
         float r, th;
         if (p <= 0.0f || p >= 1.0f)
             continue;
-        r = (O_RADIUS + (430.0f + 120.0f * (float)i) * ease_out(p)) / PIX;
+        r = (O_RADIUS + (430.0f + 120.0f * (float)i) * fx_ease_out(p)) / PIX;
         th = 5.0f * (1.0f - p) + 1.0f;
         DrawRing(c, r - th, r, 0.0f, 360.0f, 96, fx_alpha(fx_mix(WHITE, VIO_LIGHT, p), 1.0f - p));
     }
@@ -571,7 +569,7 @@ static void draw_shockwaves(void)
     {
         float p = (t - SMASH_AT) / 0.9f;
         if (p > 0.0f && p < 1.0f) {
-            float r = (O_RADIUS + 20.0f + 150.0f * ease_out(p)) / PIX;
+            float r = (O_RADIUS + 20.0f + 150.0f * fx_ease_out(p)) / PIX;
             for (i = 0; i < 60; i++) {
                 float a = (float)i / 60.0f * 2.0f * PI;
                 DrawPixelV((Vector2){ c.x + cosf(a) * r, c.y + sinf(a) * r * 0.96f }, fx_alpha(STONE[0], 0.8f * (1.0f - p)));
@@ -583,7 +581,7 @@ static void draw_shockwaves(void)
 /* How much of crack c has opened, 0..1. */
 static float crack_open(const crack *c, float since)
 {
-    return ease_out((since - c->delay) / c->dur);
+    return fx_ease_out((since - c->delay) / c->dur);
 }
 
 /* Ink every opened crack with one pass: shift moves it (canvas px), r_scale
@@ -672,7 +670,7 @@ static void draw_cracks(void)
 static void draw_o(void)
 {
     float since = t - SMASH_AT;
-    float e = ease_out(since / 0.11f);
+    float e = fx_ease_out(since / 0.11f);
     float s = 1.0f + 0.7f * (1.0f - e) * (1.0f - e) * (1.0f - e);
     float glow = fmaxf(0.0f, 1.0f - since / 0.5f);
     Vector2 c = fx_to(&layer, (Vector2){ CENTER_X, CENTER_Y });

@@ -3,8 +3,8 @@
  *
  * A diagonal versus split: the knight's purple side covered in O rings on
  * the left, the samurai's red side covered in X marks on the right, and
- * lightning down the seam between them (lightning.c). Behind it all, a clock face whose second
- * hand ticks once per second.
+ * lightning down the seam between them (lightning.c). Behind it all, a
+ * clock face whose second hand ticks once per second.
  *
  * Everything is laid out on a SCREEN_W x SCREEN_H canvas. main.c scales
  * that canvas to fit the window; the backdrop alone also fills whatever

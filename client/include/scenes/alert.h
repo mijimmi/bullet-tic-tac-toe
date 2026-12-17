@@ -50,7 +50,4 @@ void alert_set_score(alert_scene *a, int wins, int losses, int draws);
 alert_action alert_update(alert_scene *a, float dt);
 void alert_draw(const alert_scene *a);
 
-/* Writes the alert's icons (plug, socket) to dir/icons/. */
-int alert_export_icons(const char *dir);
-
 #endif

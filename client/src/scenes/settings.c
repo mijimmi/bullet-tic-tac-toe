@@ -9,6 +9,7 @@
 #include "audio/music.h"
 #include "audio/sfx.h"
 #include "gfx/backdrop.h"
+#include "gfx/fx.h"
 #include "gfx/ui.h"
 
 #define FILE_NAME "settings.txt"
@@ -37,8 +38,6 @@ static int level[SLIDERS] = { 100, 100, 100 };   /* percent */
 #define KNOB_W  15.0f
 #define KNOB_H  30.0f
 #define TEXT    15.0f
-
-static float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
 
 static Rectangle card(void) { return ui_snap_rect((Rectangle){ (SCREEN_W - CARD_W) / 2.0f, CARD_Y, CARD_W, CARD_H }); }
 
@@ -140,7 +139,7 @@ void settings_update(settings_panel *s, float dt)
     }
     if (s->dragging) {
         Rectangle t = track(s->selected);
-        set_level(s->selected, (int)roundf(clamp01((m.x - t.x) / t.width) * 100.0f / STEP) * STEP);
+        set_level(s->selected, (int)roundf(fx_clamp01((m.x - t.x) / t.width) * 100.0f / STEP) * STEP);
         if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
             s->dragging = 0;
             save();
@@ -207,7 +206,7 @@ static void draw_slider(const settings_panel *s, int i, float a)
 void settings_draw(const settings_panel *s)
 {
     Rectangle r = card();
-    float a = clamp01(s->time / 0.15f);
+    float a = fx_clamp01(s->time / 0.15f);
     int i;
 
     if (!s->open)

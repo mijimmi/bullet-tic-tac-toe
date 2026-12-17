@@ -6,7 +6,7 @@ Assets not made by the team. One line each: name, author, license, link.
 |---|---|---|---|
 | `fonts/gomarice_no_continue.ttf` (No Continue) | Goma Shin (gomarice) | Freeware, as listed on FontSpace | https://www.fontspace.com/no-continue-font-f26445 |
 | `fonts/Born2bSportyFS.otf` (Born2bSporty FS) | Haley Wakamatsu (UkiyoMoji Fonts) | FontStruct Non-Commercial License (from the font file) | https://fontstruct.com/fontstructions/show/2104428/born2bsporty-fs |
-| monogram (small text, built into `client/src/gfx/ui.c`) | Vinícius Menézio (datagoblin) | CC0 | https://datagoblin.itch.io/monogram |
+| `fonts/monogram.ttf` (monogram) | Vinícius Menézio (datagoblin) | CC0 | https://datagoblin.itch.io/monogram |
 | `music/music_match_shamisen.ogg` (Shamisen Samurai Rock, loop version) | MOJI / もみじば (MOMIZizm MUSiC, https://music.storyinvention.com/en/) | [Terms of service](https://music.storyinvention.com/en/terms-of-service/): free with a credit and a link to the site; ask first for commercial use | https://music.storyinvention.com/en/shamisen-samurai-rock-en/ |
 | `music/music_match_dragon_slayer.ogg` (Boss Battle 54 "Dragon Slayer", cut to loop) | Makai Symphony (https://makai-symphony.com/) | [Terms of use](https://makai-symphony.com/9-2/#Terms): free to use, not for music distribution | https://makai-symphony.com/9-2/ |
 | `music/music_menu_new_challenger.ogg` (New Challenger) | HeatleyBros (https://heatleybros.com/) | [HeatleyBros Attribution License](https://heatleybros.com/index.php/heatleybros-attribution-license/): free in games with an in-game credit; never for AI training | https://youtu.be/vlQaSqIvkFc |
