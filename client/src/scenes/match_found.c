@@ -104,8 +104,12 @@ int match_found_start(match_found *m, const char *text)
 
 void match_found_animate(match_found *m, float dt) { m->time += dt; }
 
+/* The popup's sound, up for ready and down for not (AUTO-READY unticked). */
+static void ready_sound(int ready) { sfx_play_at(SFX_POPUP, 1.3f, ready ? 1.3f : 0.75f); }
+
 int match_found_update(match_found *m, float dt, int *auto_ready)
 {
+    int ticked = 0;
     float before = m->time, land = land_time(m);
 
     m->time += dt;
@@ -125,19 +129,29 @@ int match_found_update(match_found *m, float dt, int *auto_ready)
                 sfx_play(SFX_TICK);
     }
 
-    if (ui_pressed(ui_checkbox_rect(auto_box(), AUTO_LABEL, AUTO_SIZE)))
+    if (ui_pressed(ui_checkbox_rect(auto_box(), AUTO_LABEL, AUTO_SIZE))) {
         *auto_ready = !*auto_ready;
+        ready_sound(*auto_ready);
+        ticked = 1;
+    }
 
     /* AUTO-READY waits for your color to finish taking the screen over. */
     if (landed(m) && !m->you_ready &&
         ((*auto_ready && m->time >= land + SURGE_DELAY + STRUGGLE + SURGE) || ui_pressed(READY_BTN))) {
         m->you_ready = 1;
+        if (!ticked)   /* ticking the box just made the sound */
+            ready_sound(1);
         return 1;
     }
     return 0;
 }
 
-void match_found_foe_ready(match_found *m) { m->foe_ready = 1; }
+void match_found_foe_ready(match_found *m)
+{
+    if (!m->foe_ready)
+        sfx_play_at(SFX_POPUP, 0.9f, 1.1f);
+    m->foe_ready = 1;
+}
 
 float match_found_takeover(const match_found *m)
 {

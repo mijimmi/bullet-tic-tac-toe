@@ -13,7 +13,7 @@ typedef enum {
     SFX_TYPE,         /* a key, typing your name */
     SFX_MENU_TICK,    /* the title's TICK and TOCK pulsing, very quiet */
     SFX_MENU_TOCK,
-    SFX_POPUP,        /* a panel opens */
+    SFX_POPUP,        /* a panel opens; pitched up / down: ready / not ready */
     SFX_DISCONNECT,   /* someone's connection dropped */
     SFX_MATCH_FOUND,  /* a foe turned up */
     SFX_COIN_FLIP,    /* the coin for X and O is tossed */
