@@ -57,7 +57,8 @@ client/              ttt_client
 assets/              art, UI, fonts, sounds, music (see assets/README.md)
 tests/               unit tests (ctest)
 tools/               asset scripts (make_tock_smash.py bakes the smashed TOCK,
-                     level_sfx.py trims and levels sound effects)
+                     level_sfx.py trims and levels sound effects,
+                     make_icon.py packs the game icon)
 docs/                protocol, architecture, team split
 ```
 

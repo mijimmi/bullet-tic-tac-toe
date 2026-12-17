@@ -126,6 +126,25 @@ static void send_line(net_client *net, local_server *local, const char *line)
         net_client_send(net, line);
 }
 
+/* The XO in the title bar and taskbar; the system picks the size it needs. */
+static void set_window_icon(void)
+{
+#ifndef __APPLE__   /* windows have no icons there */
+    static const int SIZES[] = { 16, 24, 32, 48 };
+    Image icons[4];
+    int i, n = 0;
+    for (i = 0; i < 4; i++) {
+        icons[n] = LoadImage(TextFormat("assets/ui/icon_%d.png", SIZES[i]));
+        if (IsImageValid(icons[n]))
+            n++;
+    }
+    if (n > 0)
+        SetWindowIcons(icons, n);
+    while (n > 0)
+        UnloadImage(icons[--n]);
+#endif
+}
+
 int main(int argc, char **argv)
 {
     scene current = SCENE_INTRO;
@@ -190,6 +209,7 @@ int main(int argc, char **argv)
     /* Assets are copied next to the executable by CMake. */
     ChangeDirectory(GetApplicationDirectory());
 
+    set_window_icon();
     sfx_load();
     title_load(&title);
     pieces_load();

@@ -44,6 +44,10 @@ target_include_directories(ttt_client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/includ
 target_link_libraries(ttt_client PRIVATE ttt_common raylib)
 ttt_set_warnings(ttt_client)
 
+if(WIN32)
+    target_sources(ttt_client PRIVATE icon.rc)   # the .exe's icon (tools/make_icon.py)
+endif()
+
 if(APPLE)
     target_link_libraries(ttt_client PRIVATE
         "-framework IOKit" "-framework Cocoa" "-framework OpenGL")
