@@ -38,6 +38,7 @@ typedef struct {
     float time;                      /* seconds since it opened */
     char  foe[TTT_MAX_NICK + 1];
     int   mid_round;                 /* ALERT_YOU_DROPPED: a round was being played */
+    int   by_address;                /* ALERT_NO_SERVER: --server gave the address */
     int   has_score, wins, losses, draws;
 } alert_scene;
 

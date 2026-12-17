@@ -12,7 +12,7 @@ This is the contract between server and client. `common/include/protocol.h` hold
 
 - The client gets the server's IP from the **source address** of the reply, so the server never needs to know its own IP.
 - The client re-sends every 500 ms until it gets a reply or 5 s pass. Then it shows "No server found".
-- Some networks (campus Wi-Fi, for example) block broadcast. Fallback: `ttt_client --server HOST:PORT`.
+- Some networks (campus Wi-Fi, for example) block broadcast. Fallback: `ttt_client --server IPV4[:PORT]`.
 
 ## 2. Game connection (TCP)
 

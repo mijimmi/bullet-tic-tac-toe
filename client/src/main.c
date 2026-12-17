@@ -4,8 +4,8 @@
  * Do NOT include net.h (or any socket header) here: it clashes with
  * raylib.h on Windows. Talk to the server only through net_client.h.
  *
- * Usage: ttt_client [--server HOST:PORT]   (skip discovery, e.g. on
- *                                           networks that block broadcast)
+ * Usage: ttt_client [--server IPV4[:PORT]]   (skip discovery, e.g. on
+ *                                             networks that block broadcast)
  *        ttt_client --local                local test mode: no server, you
  *                                           play both sides against "Rival"
  *                                           (see net/local_server.h)
@@ -130,12 +130,14 @@ static void send_line(net_client *net, local_server *local, const char *line)
 /* Queues LOGIN (if not already logged in) and JOIN, then starts the Play
  * transition animation over the title. */
 static void begin_play(net_client *net, local_server *local, player_profile *profile,
-                       const char *nick, const char *logged_in_as, const char *autoplay,
-                       int *playing_out)
+                       const char *nick, char *logged_in_as, int *login_pending,
+                       const char *autoplay, int *playing_out)
 {
     if (!logged_in_as[0]) {
         profile_reset(profile, nick);
         send_line(net, local, TextFormat("LOGIN %s", nick));
+        strcpy(logged_in_as, nick);
+        *login_pending = 1;
     }
     send_line(net, local, "JOIN");
     if (autoplay && !local && !profile->known && !(net && net_client_is_connected(net))) {
@@ -164,6 +166,7 @@ int main(int argc, char **argv)
     match_found mf;
     int   auto_ready = 0;      /* the AUTO-READY box; kept between matches */
     char  logged_in_as[TTT_MAX_NICK + 1] = "";   /* the nick we sent LOGIN with, if any */
+    int   login_pending = 0;   /* that LOGIN hasn't been answered yet */
     float scene_time = 0.0f;
     int   playing_out = 0;     /* Play was pressed: the slash + smash runs over the title */
     float whiteout = 0.0f;     /* white flash fading out after the intro or a transition */
@@ -320,6 +323,7 @@ int main(int argc, char **argv)
             if (drop_at > 0.0f && run_time >= drop_at) {   /* TTT_DROP_AT */
                 drop_at = 0.0f;
                 dropped = 1;
+                ever_connected = 1;   /* a lost connection, even with no server */
             }
 
             for (;;) {
@@ -341,15 +345,20 @@ int main(int argc, char **argv)
 
                 switch (msg.code) {
                 case TTT_OK_WELCOME:
-                    snprintf(logged_in_as, sizeof logged_in_as, "%s", profile.nick);
+                    login_pending = 0;
                     break;
                 case TTT_ERR_NICK_TAKEN:
                 case TTT_ERR_BAD_NICK:
+                    /* 410 also answers STATS about a foe who's gone: that says
+                     * nothing about our own name. */
+                    if (!login_pending)
+                        break;
+                    login_pending = 0;
                     logged_in_as[0] = '\0';
                     playing_out = 0;
                     has_held = 0;
                     current = SCENE_LOGIN;
-                    title.message = msg.code == TTT_ERR_NICK_TAKEN ? "THAT NAME IS ALREADY TAKEN"
+                    title.message = msg.code == TTT_ERR_NICK_TAKEN ? "NAME ALREADY TAKEN"
                                                                    : "INVALID NICKNAME";
                     title.message_time = 3.0f;
                     title.shake = 0.35f;
@@ -493,6 +502,7 @@ int main(int argc, char **argv)
                     alert_open(&alert, (local || ever_connected) ? ALERT_YOU_DROPPED : ALERT_NO_SERVER,
                                NULL);
                     alert.mid_round = current == SCENE_GAME && !game.over;
+                    alert.by_address = server_host[0] != '\0';
                 }
                 playing_out = 0;
                 discovering = 0;
@@ -520,8 +530,17 @@ int main(int argc, char **argv)
                 scene_time = 0.0f;
                 whiteout = 0.6f;
             } else if (act == ALERT_TITLE) {
-                if (alert.kind != ALERT_YOU_DROPPED && alert.kind != ALERT_NO_SERVER)
+                if (has_held && !local) {
+                    /* Already paired again, so the server would refuse LEAVE:
+                     * drop the connection instead, which re-queues the foe. */
+                    net_client_destroy(net);
+                    net = net_client_create();
+                    net_started = 0;
+                    ever_connected = 0;
+                    logged_in_as[0] = '\0';
+                } else if (alert.kind != ALERT_YOU_DROPPED && alert.kind != ALERT_NO_SERVER) {
                     send_line(net, local, "LEAVE");   /* out of the queue */
+                }
                 alert.kind = ALERT_NONE;
                 has_held = 0;
                 playing_out = 0;
@@ -564,7 +583,8 @@ int main(int argc, char **argv)
                     } else {
                         net_started = 1;
                         ever_connected = net_client_is_connected(net);
-                        begin_play(net, local, &profile, title.nick, logged_in_as, autoplay, &playing_out);
+                        begin_play(net, local, &profile, title.nick, logged_in_as, &login_pending,
+                                   autoplay, &playing_out);
                     }
                 }
             } else if (playing_out) {
@@ -602,6 +622,7 @@ int main(int argc, char **argv)
                     if (server_host[0]) {
                         if (net_client_connect(net, server_host, server_port) != 0) {
                             alert_open(&alert, ALERT_NO_SERVER, NULL);
+                            alert.by_address = 1;
                             break;
                         }
                         net_started = 1;
@@ -617,7 +638,8 @@ int main(int argc, char **argv)
                         break;
                     }
                 }
-                begin_play(net, local, &profile, title.nick, logged_in_as, autoplay, &playing_out);
+                begin_play(net, local, &profile, title.nick, logged_in_as, &login_pending, autoplay,
+                           &playing_out);
             }
             break;
         case SCENE_QUEUE:

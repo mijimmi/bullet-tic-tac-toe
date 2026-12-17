@@ -214,8 +214,8 @@ void alert_draw(const alert_scene *a)
         tab = "NO SERVER";
         accent = (Color){ 110, 98, 150, 255 };
         tab_fill = UI_CREAM;
-        line1 = "NO SERVER FOUND ON THIS NETWORK";
-        line2 = "TRY --server IPV4:PORT";
+        line1 = a->by_address ? "NO ANSWER FROM THAT ADDRESS" : "NO SERVER FOUND ON THIS NETWORK";
+        line2 = a->by_address ? "CHECK THE --server ADDRESS" : "TRY --server IPV4:PORT";
         break;
     case ALERT_FOE_DROPPED:
         tab = "DISCONNECTED";
