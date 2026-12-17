@@ -15,8 +15,8 @@ loop:
                                 for each complete line: dispatch(client, line)
                                 recv() == 0  -> disconnect (forfeit if IN_GAME)
 
-    for each match:  match_tick(now)  -> TIMEOUT? send RESULT, update stats
-    matchmaker_tick(now)              -> pair players, send MATCH + BOARD
+    for each match:  tick_matches(now) -> TIMEOUT? send RESULT, update stats
+    matchmaker_tick(now)              -> pair players, send 220 MATCH
     ready or rematch deadline passed -> call off the match / send 210 QUEUED or 211 LEFT_QUEUE
 ```
 
@@ -30,10 +30,10 @@ Each client struct holds: socket, state (`ttt_conn_state`), nickname, a pointer 
 
 ## Bullet clock
 
-The clocks live in `server/src/match.c`:
+The board and clocks live in `common/src/round.c` (`ttt_round_*`). `server/src/match.c` keeps a `ttt_round` inside the match, and `server/src/server.c` drives it:
 
-- On each move: `mover_ms_left -= now - turn_started_ms`. If that is ≤ 0, the mover lost on time (even if the move was legal). Otherwise apply the move and start the opponent's clock.
-- `match_ms_until_timeout()` feeds the `select()` timeout. Without it, a player who simply stops moving would never lose on time.
+- On each move: `ttt_round_move()` charges the mover's clock first. If that is ≤ 0, the mover lost on time (even if the move was legal). Otherwise it applies the move and starts the opponent's clock.
+- `ttt_round_ms_until_timeout()` feeds the `select()` timeout. Without it, a player who simply stops moving would never lose on time.
 - `230 BOARD` carries both clocks so the client can count down on screen.
 
 ## Matchmaking and rating

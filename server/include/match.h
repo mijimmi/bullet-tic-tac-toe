@@ -18,7 +18,8 @@ typedef struct {
     int       round_no;        /* 1..TTT_SET_MAX_ROUNDS                    */
     ttt_round round;           /* board + both bullet clocks               */
     ttt_set   set;             /* a = a, b = b; sides flip every round     */
-    long long deadline;        /* ttt_now_ms() the ready check gives up    */
+    long long deadline;        /* ttt_now_ms() the ready check or rematch
+                                  window gives up                           */
 } match;
 
 /* Round 1 between a and b (x_conn plays X): 0-0 match score, ready check

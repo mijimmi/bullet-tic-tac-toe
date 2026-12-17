@@ -5,9 +5,9 @@ Put your name next to a track and open a draft PR early. Every track can be buil
 | # | Track | Files | Owner |
 |---|---|---|---|
 | 1 | **Server + matchmaking** | `server/src/server.c`, `server/src/discovery.c`, `server/src/matchmaker.c`, `common/src/protocol.c` | Christian |
-| 2 | **Move validation + game rules** | `common/src/board.c`, `match_play()` in `server/src/match.c` | _name_ |
+| 2 | **Move validation + game rules** | `common/src/board.c`, `ttt_round_move()` in `common/src/round.c` | _name_ |
 | 3 | **Client stats + rating** (W/L/D, win streak, best streak) | `server/src/players.c`, `common/src/rating.c`, `STATS` command | _name_ |
-| 4 | **Chess-style round timers** | clocks in `server/src/match.c`, `select()` timeout, TIMEOUT/FORFEIT results, ready and rematch deadlines | _name_ |
+| 4 | **Chess-style round timers** | clocks in `common/src/round.c`, match state in `server/src/match.c`, `select()` timeout, TIMEOUT/FORFEIT results, ready and rematch deadlines | _name_ |
 | 5 | **Client networking** | `client/src/net/net_client.c` (discovery, non-blocking connect, line buffering) | Warren |
 | 6 | **Frontend + assets** | `client/src/main.c`, `client/src/scenes/`, `client/src/gfx/`, everything in `assets/` | Jimmy |
 
