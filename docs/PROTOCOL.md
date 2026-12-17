@@ -95,7 +95,7 @@ After each round's `240 RESULT` + `231 SET`, both players are `ROUND_OVER`:
 
 - The client shows the final board for `TTT_ROUND_END_MS` (1.5 s), then the result with REMATCH and FIND NEW FOE buttons. The server gives both players `TTT_ROUND_END_MS + TTT_REMATCH_MS` (1.5 s + 10 s) from the RESULT to choose.
 - Both send `REMATCH`: a new `220 MATCH` with the next round number. Sides are flipped again, and the ready check above runs again (the client's screen says "ROUND N" instead of "MATCH FOUND!").
-- Either sends `LEAVE`: the match ends and both get `210 QUEUED`.
+- Either sends `LEAVE`: the match ends and both get `210 QUEUED`. If both send it at once, the second `LEAVE` arrives in `WAITING` and takes its sender out of the queue (`210`, then `211 LEFT_QUEUE`); the client sends `JOIN` again if it's still on the queue screen.
 - Time runs out: a player who sent `REMATCH` gets `210 QUEUED`; a player who chose nothing gets `211 LEFT_QUEUE` (back to the lobby/title).
 - Once `231 SET ... 1` says the match is over, `REMATCH` gets `403 WRONG_STATE`. Only `LEAVE` remains, and if nobody sends it, both get `210 QUEUED` when the time runs out.
 - A player who disconnects mid-round loses that round by `FORFEIT` and the match ends; the other gets `240`, `231` and then `210 QUEUED`.
