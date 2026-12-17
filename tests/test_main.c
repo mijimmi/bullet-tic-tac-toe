@@ -137,8 +137,10 @@ static mm_pairs mm_tick_at(long long now)
 static void mm_reset(void)
 {
     int i;
-    for (i = 0; i < TTT_MAX_CLIENTS; i++)
+    for (i = 0; i < TTT_MAX_CLIENTS; i++) {
         matchmaker_remove(i);
+        matchmaker_forget(i);
+    }
 }
 
 static int mm_paired(const mm_pairs *p, int x, int y)
@@ -235,6 +237,45 @@ static void test_matchmaker(void)
     p = mm_tick_at(0);
     CHECK(p.n == 1 && mm_paired(&p, 1, 2));
     CHECK(mm_tick_at(1000).n == 0);
+
+    /* Two who just left each other (FIND NEW FOE) aren't paired again until
+     * the cooldown is over; then they are, so two alone can still play. */
+    mm_reset();
+    matchmaker_avoid(1, 2, 10000 + MM_AVOID_MS);
+    matchmaker_enqueue(1, 1200, 10000);
+    matchmaker_enqueue(2, 1210, 10000);
+    CHECK(mm_tick_at(10000).n == 0);
+    CHECK(mm_tick_at(10000 + MM_AVOID_MS - 1).n == 0);
+    p = mm_tick_at(10000 + MM_AVOID_MS);
+    CHECK(p.n == 1 && mm_paired(&p, 1, 2));
+
+    /* Someone else who joins during the cooldown is paired first, even with a
+     * wider rating gap than the pair that's waiting it out. */
+    mm_reset();
+    matchmaker_avoid(1, 2, 10000 + MM_AVOID_MS);
+    matchmaker_enqueue(1, 1200, 10000);
+    matchmaker_enqueue(2, 1200, 10000);
+    matchmaker_enqueue(3, 1280, 11000);
+    p = mm_tick_at(11000);
+    CHECK(p.n == 1 && (mm_paired(&p, 1, 3) || mm_paired(&p, 2, 3)));
+
+    /* The cooldown is only for that pair: each can play anyone else. */
+    mm_reset();
+    matchmaker_avoid(1, 2, 10000 + MM_AVOID_MS);
+    matchmaker_enqueue(2, 1200, 10000);
+    matchmaker_enqueue(4, 1200, 10000);
+    p = mm_tick_at(10000);
+    CHECK(p.n == 1 && mm_paired(&p, 2, 4));
+
+    /* A connection that closes is forgotten, so whoever reuses its slot isn't
+     * blocked from playing the other one. */
+    mm_reset();
+    matchmaker_avoid(1, 2, 10000 + MM_AVOID_MS);
+    matchmaker_forget(2);
+    matchmaker_enqueue(1, 1200, 10000);
+    matchmaker_enqueue(2, 1200, 10000);
+    p = mm_tick_at(10000);
+    CHECK(p.n == 1 && mm_paired(&p, 1, 2));
     mm_reset();
 }
 
