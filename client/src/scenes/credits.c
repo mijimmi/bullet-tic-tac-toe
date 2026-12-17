@@ -25,7 +25,8 @@ static const credit LIST[] = {
                                                                            "Pixel art in Aseprite\n"
                                                                            "Music and SFX selection" },
     { "SERVER & NETWORKING",         "Arnine Conejos",          "arninee",    "Player stats and win streaks\n"
-                                                                           "Saving and loading records" },
+                                                                           "Saving and loading records\n"
+                                                                           "Rematches against the same foe" },
     { NULL,                          "Christian James Bayadog", "4Chronosx",  "Game server and matchmaking\n"
                                                                            "Message protocol and LAN discovery" },
     { NULL,                          "Kyle Lee",                "Leh0000",    "Running live matches on the server\n"
