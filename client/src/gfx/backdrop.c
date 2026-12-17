@@ -16,7 +16,7 @@
 
 #define CLOCK_X 320.0f
 #define CLOCK_Y 210.0f
-#define CLOCK_R 236.0f
+#define CLOCK_HAND 202.0f   /* the second hand's length */
 
 /* Where the speed lines point: just behind the logo. */
 #define FOCUS_X 320.0f
@@ -35,7 +35,7 @@ static const side_palette SAMURAI = {
 static Rectangle view = { 0, 0, SCREEN_W, SCREEN_H };
 static float takeover;   /* -1..1, see backdrop_set_takeover */
 static float push;       /* the same, in canvas px the seam has moved */
-static int   emblems = 1, clock_on = 1;
+static int   clock_on = 1;
 
 /* The seam where it would be with no takeover. */
 static float rest_seam_x(float y) { return SEAM_TOP + (SEAM_BOTTOM - SEAM_TOP) * y / SCREEN_H; }
@@ -73,7 +73,6 @@ void backdrop_set_takeover(float amount)
 
 float backdrop_takeover(void) { return takeover; }
 
-void backdrop_set_emblems(int on) { emblems = on; }
 void backdrop_set_clock(int on) { clock_on = on; }
 
 /* ---- Helpers --------------------------------------------------------------- */
@@ -165,7 +164,7 @@ static void draw_half(const side_palette *p, float dir, float energy)
     }
 }
 
-/* ---- O and X: emblems and screentone --------------------------------------- */
+/* ---- O and X screentone ---------------------------------------------------- */
 
 static void draw_x(Vector2 c, float size, float rot, float thick, Color col)
 {
@@ -175,32 +174,6 @@ static void draw_x(Vector2 c, float size, float rot, float thick, Color col)
         Vector2 d = { cosf(a) * size, sinf(a) * size };
         DrawLineEx((Vector2){ c.x - d.x, c.y - d.y }, (Vector2){ c.x + d.x, c.y + d.y }, thick, col);
     }
-}
-
-/* A huge pale O behind the knight: a dial of dashes turning slowly, with a
- * solid inner ring. Strikes make it swell. */
-static void draw_knight_emblem(float time, float energy)
-{
-    /* Carried off with its side, or moved to the middle when it wins. */
-    Vector2 c = { push < 0.0f ? 140.0f + push : 140.0f + 180.0f * takeover, 330.0f };
-    float r = 214.0f * (1.0f + 0.02f * sinf(time * 1.3f) + 0.05f * energy + 0.12f * fmaxf(0.0f, takeover));
-    float spin = time * 9.0f;
-    int i;
-
-    for (i = 0; i < 24; i++) {
-        float a0 = spin + (float)i * 15.0f;
-        DrawRing(c, r - 36.0f, r, a0, a0 + 9.5f, 6, fx_alpha(WHITE, 0.075f + 0.05f * energy));
-    }
-    DrawRing(c, r * 0.6f - 14.0f, r * 0.6f, 0.0f, 360.0f, 72, fx_alpha(WHITE, 0.06f + 0.04f * energy));
-}
-
-/* A huge pale X behind the samurai, rocking slightly. */
-static void draw_samurai_emblem(float time, float energy)
-{
-    Vector2 c = { push > 0.0f ? 520.0f + push : 520.0f + 200.0f * takeover, 330.0f };
-    float s = 170.0f * (1.0f + 0.02f * sinf(time * 1.1f + 1.0f) + 0.05f * energy + 0.15f * fmaxf(0.0f, -takeover));
-    draw_x(c, s, 0.06f * sinf(time * 0.9f), 46.0f, fx_alpha(WHITE, 0.075f + 0.05f * energy));
-    draw_x(c, s * 0.55f, 0.06f * sinf(time * 0.9f), 10.0f, fx_alpha(WHITE, 0.06f + 0.04f * energy));
 }
 
 /* Screentone made of the side's own shape: a grid of small O's (knight) or
@@ -284,26 +257,12 @@ static float tick_ease(float t)
 static void draw_clock(float time)
 {
     const Vector2 c = { CLOCK_X, CLOCK_Y };
-    const Color faint = fx_alpha(WHITE, 0.16f);
     const Color hand = { 255, 220, 120, 150 };
     float sec, angle;
-    int i;
-
-    DrawRing(c, CLOCK_R - 2.0f, CLOCK_R, 0.0f, 360.0f, 96, faint);
-    for (i = 0; i < 60; i++) {
-        float a = (float)i * 6.0f * DEG2RAD;
-        float len = (i % 5 == 0) ? 22.0f : 9.0f;
-        float thick = (i % 5 == 0) ? 4.0f : 2.0f;
-        Vector2 dir = { sinf(a), -cosf(a) };
-        DrawLineEx((Vector2){ c.x + dir.x * (CLOCK_R - 8.0f - len), c.y + dir.y * (CLOCK_R - 8.0f - len) },
-                   (Vector2){ c.x + dir.x * (CLOCK_R - 8.0f), c.y + dir.y * (CLOCK_R - 8.0f) },
-                   thick, faint);
-    }
 
     sec = floorf(time);
     angle = (sec - 1.0f + tick_ease(time - sec)) * 6.0f * DEG2RAD;
-    DrawLineEx(c, (Vector2){ c.x + sinf(angle) * (CLOCK_R - 34.0f), c.y - cosf(angle) * (CLOCK_R - 34.0f) },
-               3.0f, hand);
+    DrawLineEx(c, (Vector2){ c.x + sinf(angle) * CLOCK_HAND, c.y - cosf(angle) * CLOCK_HAND }, 3.0f, hand);
     DrawLineEx(c, (Vector2){ c.x - sinf(angle) * 40.0f, c.y + cosf(angle) * 40.0f }, 5.0f, hand);
     DrawCircleV(c, 7.0f, hand);
 }
@@ -333,12 +292,8 @@ void backdrop_draw(float time)
     /* Knight side with its pattern, then the samurai side on top: it covers
      * anything of the knight's that spilled over the seam. */
     draw_half(&KNIGHT, -1.0f, energy);
-    if (emblems)
-        draw_knight_emblem(time, energy);
     draw_screentone(0, time, energy);
     draw_half(&SAMURAI, 1.0f, energy);
-    if (emblems)
-        draw_samurai_emblem(time, energy);
     draw_screentone(1, time, energy);
 
     draw_speed_lines(time, energy);

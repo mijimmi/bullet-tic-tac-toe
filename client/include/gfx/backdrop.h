@@ -4,7 +4,7 @@
  * A diagonal versus split: the knight's purple side covered in O rings on
  * the left, the samurai's red side covered in X marks on the right, and
  * lightning down the seam between them (lightning.c). Behind it all, a
- * clock face whose second hand ticks once per second.
+ * clock's second hand ticks once per second.
  *
  * Everything is laid out on a SCREEN_W x SCREEN_H canvas. main.c scales
  * that canvas to fit the window; the backdrop alone also fills whatever
@@ -28,15 +28,13 @@ float backdrop_seam_x(float y);
 
 /* How far one side has pushed the other off the screen: 0 is the normal
  * split, +1 the knight's side (O) fills the whole view, -1 the samurai's
- * (X) does. In between the seam slides across; the lightning moves with
- * it and the pushed side's emblem is carried off while the winner's moves
- * to the middle. Stays set until changed. */
+ * (X) does. In between the seam slides across and the lightning moves with
+ * it. Stays set until changed. */
 void  backdrop_set_takeover(float amount);
 float backdrop_takeover(void);
 
-/* Show or hide the giant X and O emblems, and the clock face (both on by
- * default), for screens busy enough without them. They stay set until changed. */
-void backdrop_set_emblems(int on);
+/* Show or hide the clock's hand (on by default), for screens busy enough
+ * without it. Stays set until changed. */
 void backdrop_set_clock(int on);
 
 /* time: seconds since the scene started (drives every animation). */

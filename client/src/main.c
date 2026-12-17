@@ -728,8 +728,7 @@ int main(int argc, char **argv)
             }
             backdrop_set_takeover(take);
         }
-        /* No giant X / O or clock behind the queue, match-found and board screens. */
-        backdrop_set_emblems(current != SCENE_QUEUE && current != SCENE_MATCH && current != SCENE_GAME);
+        /* No clock hand behind the queue, match-found and board screens. */
         backdrop_set_clock(current != SCENE_QUEUE && current != SCENE_MATCH && current != SCENE_GAME);
 
         /* 3. Draw it. */
