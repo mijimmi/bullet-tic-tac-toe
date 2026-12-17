@@ -9,20 +9,29 @@
 
 #ifdef _WIN32
   #define TTT_CONNECT_IN_PROGRESS() ttt_socket_would_block()
+  #define TTT_UDP_RESET()           (WSAGetLastError() == WSAECONNRESET)
 #else
   #define TTT_CONNECT_IN_PROGRESS() (errno == EINPROGRESS || ttt_socket_would_block())
+  #define TTT_UDP_RESET()           0
 #endif
+
+#define DISCOVER_RESEND_MS 500
+#define CONNECT_TIMEOUT_MS 5000
 
 struct net_client {
     ttt_socket sock;
-    int        connecting;   /* connect() started, not finished yet        */
+    int        connecting;       /* connect() started, not finished yet        */
+    long long  connect_deadline; /* fail connecting if not up by this time     */
     int        connected;
-    int        eof;          /* the server closed: report once lines drain */
-    int        discarding;   /* skipping the rest of an over-long line     */
+    int        eof;              /* closed or reset: report once lines drain   */
+    int        discarding;       /* skipping the rest of an over-long line     */
     char       inbuf[TTT_MAX_LINE * 4];   /* partial lines from server */
     int        inlen;
     char       outbuf[TTT_MAX_LINE * 4];  /* lines not yet sent        */
     int        outlen;
+    ttt_socket disc_sock;        /* UDP socket while non-blocking discovery runs */
+    long long  disc_deadline;
+    long long  disc_next_send;
 };
 
 net_client *net_client_create(void)
@@ -35,6 +44,7 @@ net_client *net_client_create(void)
         return NULL;
     }
     c->sock = TTT_INVALID_SOCKET;
+    c->disc_sock = TTT_INVALID_SOCKET;
     return c;
 }
 
@@ -42,6 +52,7 @@ void net_client_destroy(net_client *c)
 {
     if (!c)
         return;
+    net_client_discover_cancel(c);
     if (c->sock != TTT_INVALID_SOCKET)
         ttt_socket_close(c->sock);
     ttt_net_shutdown();
@@ -55,14 +66,13 @@ static void drop_connection(net_client *c)
         ttt_socket_close(c->sock);
     c->sock = TTT_INVALID_SOCKET;
     c->connecting = 0;
+    c->connect_deadline = 0;
     c->connected = 0;
     c->eof = 0;
     c->discarding = 0;
     c->inlen = 0;
     c->outlen = 0;
 }
-
-#define DISCOVER_RESEND_MS 500
 
 /* "SERVER TTT/1 <port> <name>" -> port (1..65535), or 0 if it isn't one. The
  * datagram has no trailing newline and no terminator: the caller adds one. */
@@ -81,14 +91,114 @@ static int parse_server_reply(const char *msg)
     return (int)p;
 }
 
+/* Sends one discovery probe to broadcast and loopback (a server on the same
+ * machine doesn't always hear its own broadcast). */
+static void send_discover_probes(ttt_socket s)
+{
+    struct sockaddr_in dst;
+
+    memset(&dst, 0, sizeof dst);
+    dst.sin_family = AF_INET;
+    dst.sin_port = htons(TTT_DISCOVERY_PORT);
+    dst.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+    sendto(s, TTT_DISCOVER_MSG, (int)strlen(TTT_DISCOVER_MSG), 0,
+           (struct sockaddr *)&dst, sizeof dst);
+    dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sendto(s, TTT_DISCOVER_MSG, (int)strlen(TTT_DISCOVER_MSG), 0,
+           (struct sockaddr *)&dst, sizeof dst);
+}
+
+void net_client_discover_cancel(net_client *c)
+{
+    if (!c)
+        return;
+    if (c->disc_sock != TTT_INVALID_SOCKET) {
+        ttt_socket_close(c->disc_sock);
+        c->disc_sock = TTT_INVALID_SOCKET;
+    }
+    c->disc_deadline = 0;
+    c->disc_next_send = 0;
+}
+
+int net_client_discover_start(net_client *c, int timeout_ms)
+{
+    int on = 1;
+    long long now;
+
+    if (!c || timeout_ms <= 0)
+        return -1;
+    net_client_discover_cancel(c);
+    c->disc_sock = socket(AF_INET, SOCK_DGRAM, 0);
+    if (c->disc_sock == TTT_INVALID_SOCKET)
+        return -1;
+    if (setsockopt(c->disc_sock, SOL_SOCKET, SO_BROADCAST, (const char *)&on, sizeof on) != 0 ||
+        ttt_socket_set_nonblocking(c->disc_sock) != 0) {
+        net_client_discover_cancel(c);
+        return -1;
+    }
+    now = ttt_now_ms();
+    c->disc_deadline = now + timeout_ms;
+    send_discover_probes(c->disc_sock);
+    c->disc_next_send = now + DISCOVER_RESEND_MS;
+    return 0;
+}
+
+int net_client_discover_poll(net_client *c, char *host, int host_len, int *port)
+{
+    long long now;
+    int tries;
+
+    if (!c || c->disc_sock == TTT_INVALID_SOCKET)
+        return -1;
+    if (!host || host_len < 16 || !port) {
+        net_client_discover_cancel(c);
+        return -1;
+    }
+
+    for (tries = 0; tries < 16; tries++) {
+        char buf[TTT_MAX_LINE];
+        struct sockaddr_in from;
+        socklen_t flen = sizeof from;
+        int n = (int)recvfrom(c->disc_sock, buf, (int)sizeof buf - 1, 0,
+                              (struct sockaddr *)&from, &flen);
+        int p;
+
+        if (n < 0) {
+            if (TTT_UDP_RESET())   /* Windows ICMP "nobody home" on loopback */
+                continue;
+            break;
+        }
+        if (n == 0)
+            continue;
+        buf[n] = '\0';
+        p = parse_server_reply(buf);
+        if (p && inet_ntop(AF_INET, &from.sin_addr, host, (socklen_t)host_len)) {
+            *port = p;
+            net_client_discover_cancel(c);
+            return 1;
+        }
+    }
+
+    now = ttt_now_ms();
+    if (now >= c->disc_deadline) {
+        net_client_discover_cancel(c);
+        return -1;
+    }
+    if (now >= c->disc_next_send) {
+        send_discover_probes(c->disc_sock);
+        c->disc_next_send = now + DISCOVER_RESEND_MS;
+    }
+    return 0;
+}
+
 int net_client_discover(char *host, int host_len, int *port, int timeout_ms)
 {
-    struct sockaddr_in bcast, local, from;
+    struct sockaddr_in from;
     ttt_socket s;
     long long start, next_send = 0;
     int on = 1, found = -1;
 
-    if (!host || host_len < 16 || !port)   /* "255.255.255.255" + '\0' */
+    if (!host || host_len < 16 || !port || timeout_ms <= 0)   /* "255.255.255.255" + '\0' */
         return -1;
     s = socket(AF_INET, SOCK_DGRAM, 0);
     if (s == TTT_INVALID_SOCKET)
@@ -97,15 +207,6 @@ int net_client_discover(char *host, int host_len, int *port, int timeout_ms)
         ttt_socket_close(s);
         return -1;
     }
-
-    memset(&bcast, 0, sizeof bcast);
-    bcast.sin_family = AF_INET;
-    bcast.sin_port = htons(TTT_DISCOVERY_PORT);
-    bcast.sin_addr.s_addr = htonl(INADDR_BROADCAST);
-    /* Also ask this machine: a server on the same laptop doesn't always hear
-     * its own broadcast. Replies come from whichever address answered. */
-    local = bcast;
-    local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
     start = ttt_now_ms();
     while (found < 0) {
@@ -118,10 +219,7 @@ int net_client_discover(char *host, int host_len, int *port, int timeout_ms)
         if (left <= 0)
             break;
         if (now >= next_send) {   /* (re)send; a failed send just waits for the next round */
-            sendto(s, TTT_DISCOVER_MSG, (int)strlen(TTT_DISCOVER_MSG), 0,
-                   (struct sockaddr *)&bcast, sizeof bcast);
-            sendto(s, TTT_DISCOVER_MSG, (int)strlen(TTT_DISCOVER_MSG), 0,
-                   (struct sockaddr *)&local, sizeof local);
+            send_discover_probes(s);
             next_send = now + DISCOVER_RESEND_MS;
         }
         wait = next_send - now;
@@ -151,12 +249,23 @@ int net_client_discover(char *host, int host_len, int *port, int timeout_ms)
     return found;
 }
 
+int net_client_host_is_valid(const char *host)
+{
+    struct in_addr addr;
+    if (!host || !host[0])
+        return 0;
+    if (strcmp(host, "localhost") == 0)
+        return 1;
+    return inet_pton(AF_INET, host, &addr) == 1;
+}
+
 int net_client_connect(net_client *c, const char *host, int port)
 {
     struct sockaddr_in addr;
 
     if (!c || !host || port < 1 || port > 65535)
         return -1;
+    net_client_discover_cancel(c);
     drop_connection(c);   /* connecting again starts from scratch */
 
     memset(&addr, 0, sizeof addr);
@@ -183,6 +292,7 @@ int net_client_connect(net_client *c, const char *host, int port)
         return -1;
     }
     c->connecting = 1;   /* net_client_poll finishes it */
+    c->connect_deadline = ttt_now_ms() + CONNECT_TIMEOUT_MS;
     return 0;
 }
 
@@ -195,7 +305,7 @@ int net_client_send(net_client *c, const char *line)
 {
     size_t len;
 
-    if (!c || !line || (!c->connecting && !c->connected))
+    if (!c || !line || c->eof || (!c->connecting && !c->connected))
         return -1;
     len = strlen(line);
     if (len + 1 >= TTT_MAX_LINE)                       /* server would answer 413 */
@@ -222,11 +332,13 @@ static int finish_connect(net_client *c)
     FD_SET(c->sock, &wr);
     FD_SET(c->sock, &ex);   /* Windows reports a failed connect here */
     if (select((int)c->sock + 1, NULL, &wr, &ex, &tv) <= 0)
-        return 0;
+        return ttt_now_ms() >= c->connect_deadline ? -1 : 0;
     if (getsockopt(c->sock, SOL_SOCKET, SO_ERROR, (char *)&err, &len) != 0 || err != 0 ||
         FD_ISSET(c->sock, &ex))
         return -1;
-    return FD_ISSET(c->sock, &wr) ? 1 : 0;
+    if (FD_ISSET(c->sock, &wr))
+        return 1;
+    return ttt_now_ms() >= c->connect_deadline ? -1 : 0;
 }
 
 /* Sends what's queued. -1 if the connection broke. */
@@ -323,9 +435,11 @@ int net_client_poll(net_client *c, net_message *out)
         c->connected = 1;
     }
 
-    if (flush_out(c) < 0 || fill_in(c) < 0) {
-        drop_connection(c);
-        return -1;
+    if (!c->eof) {
+        int out_err = flush_out(c) < 0;
+        int in_err = fill_in(c) < 0;
+        if (out_err || in_err)
+            c->eof = 1;   /* stop I/O, but still drain lines already in inbuf */
     }
     if (pop_message(c, out))
         return 1;

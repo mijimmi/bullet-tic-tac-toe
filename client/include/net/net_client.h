@@ -23,9 +23,20 @@ typedef struct {
 net_client *net_client_create(void);
 void        net_client_destroy(net_client *c);
 
-/* Broadcasts "DISCOVER TTT/1" and waits up to timeout_ms for a reply.
- * On success fills host (dotted IPv4) and port and returns 0. */
+/* Non-blocking discovery, driven once per frame so the window never freezes:
+ * start() opens a UDP socket and sends the first broadcast, poll() re-sends
+ * every 500 ms and checks for a reply (1 = found and fills host/port, 0 = still
+ * searching, -1 = timed out or failed), cancel() stops an active search. */
+int  net_client_discover_start(net_client *c, int timeout_ms);
+int  net_client_discover_poll(net_client *c, char *host, int host_len, int *port);
+void net_client_discover_cancel(net_client *c);
+
+/* Blocking wrapper: broadcasts "DISCOVER TTT/1" and waits up to timeout_ms for
+ * a reply. On success fills host (dotted IPv4) and port and returns 0. */
 int  net_client_discover(char *host, int host_len, int *port, int timeout_ms);
+
+/* 1 if host is a dotted IPv4 address or "localhost", else 0. */
+int  net_client_host_is_valid(const char *host);
 
 /* Starts a non-blocking TCP connect. Returns 0 if it started. */
 int  net_client_connect(net_client *c, const char *host, int port);
