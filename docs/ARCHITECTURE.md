@@ -45,7 +45,7 @@ expected_a = 1 / (1 + 10^((rb - ra) / 400))
 ra' = ra + K * (score_a - expected_a)        score: win 1, draw 0.5, loss 0
 ```
 
-**Pairing** (`server/src/matchmaker.c`): go through the queue oldest-first. A player who has waited `t` seconds accepts an opponent within `100 + 50*t` rating points. Pair them with the closest-rated player inside that window. Choose X and O at random. A small playtest group still gets paired within a few seconds, and in a big lobby similar ratings meet.
+**Pairing** (`server/src/matchmaker.c`): go through the queue oldest-first. A player who has waited `t` seconds accepts an opponent within `100 + 50*t` rating points. Pair them with the closest-rated player inside that window. Choose X and O at random. A small playtest group still gets paired within a few seconds, and in a big lobby similar ratings meet. Two players whose match just ended (`LEAVE` or the rematch window running out) skip each other for `MM_AVOID_MS` (10 s), so FIND NEW FOE pairs you with someone else when anyone else is waiting.
 
 **Stats** (`server/src/players.c`): rating, wins, losses, draws, current win streak (reset on a loss or draw) and best streak. They are saved to `stats.txt` after every game and loaded at startup.
 

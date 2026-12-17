@@ -194,6 +194,7 @@ static void remove_client(int id)
     default:
         break;
     }
+    matchmaker_forget(id);   /* whoever gets this id next starts clean */
     server_log("client %d disconnected%s%s", id, c->nick[0] ? ": " : "", c->nick);
 
     /* Closing a socket that still has unread bytes makes the OS send a reset
@@ -378,6 +379,20 @@ static void fail_ready_check(match *m, long long now)
     server_log("ready check failed: %s vs %s", clients[m->a].nick, clients[m->b].nick);
 }
 
+/* A played match ended with its players going back to the queue (or one of
+ * them to the lobby, who may JOIN again): keep the two apart for
+ * MM_AVOID_MS so FIND NEW FOE finds someone else if anyone else is waiting.
+ * Only while both are still connected: a slot that's closing is forgotten
+ * in remove_client, and must not get a fresh entry after that. */
+static void avoid_rematching(const match *m, long long now)
+{
+    const client *a = &clients[m->a], *b = &clients[m->b];
+
+    if (a->sock == TTT_INVALID_SOCKET || a->closing || b->sock == TTT_INVALID_SOCKET || b->closing)
+        return;
+    matchmaker_avoid(m->a, m->b, now + MM_AVOID_MS);
+}
+
 /* The match ends and both players (whoever is still connected) go back into
  * the queue with 210 QUEUED. */
 static void requeue_match(match *m, long long now)
@@ -387,6 +402,7 @@ static void requeue_match(match *m, long long now)
     pair[0] = m->a;
     pair[1] = m->b;
     m->active = 0;
+    avoid_rematching(m, now);
 
     /* Change state first, then notify. */
     for (k = 0; k < 2; k++) {
@@ -436,6 +452,7 @@ static void rematch_timeout(match *m, long long now)
     pair[0] = m->a;
     pair[1] = m->b;
     m->active = 0;
+    avoid_rematching(m, now);
 
     /* Change state first, then notify. */
     for (k = 0; k < 2; k++) {

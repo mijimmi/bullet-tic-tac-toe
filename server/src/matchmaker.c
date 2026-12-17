@@ -20,6 +20,40 @@ typedef struct {
 static waiter queue[TTT_MAX_CLIENTS];
 static int    count = 0;
 
+/* Per conn id: who it just played and until when to keep them apart (foe -1
+ * means nobody). Indexed by conn, not queue position, because it has to last
+ * through a trip to the lobby and back. */
+typedef struct {
+    int       foe;
+    long long until_ms;
+} avoid_entry;
+
+static avoid_entry avoid[TTT_MAX_CLIENTS];
+static int         avoid_ready = 0;
+
+static void avoid_init(void)
+{
+    int i;
+    if (avoid_ready)
+        return;
+    for (i = 0; i < TTT_MAX_CLIENTS; i++)
+        avoid[i].foe = -1;
+    avoid_ready = 1;
+}
+
+static int conn_ok(int conn)
+{
+    return conn >= 0 && conn < TTT_MAX_CLIENTS;
+}
+
+/* Either side's entry keeps a and b apart until it runs out. */
+static int avoided(int a, int b, long long now_ms)
+{
+    avoid_init();
+    return (avoid[a].foe == b && now_ms < avoid[a].until_ms) ||
+           (avoid[b].foe == a && now_ms < avoid[b].until_ms);
+}
+
 static int index_of(int conn)
 {
     int i;
@@ -70,6 +104,29 @@ void matchmaker_remove(int conn)
         remove_at(i);
 }
 
+void matchmaker_avoid(int a, int b, long long until_ms)
+{
+    if (!conn_ok(a) || !conn_ok(b) || a == b)
+        return;
+    avoid_init();
+    avoid[a].foe = b;
+    avoid[a].until_ms = until_ms;
+    avoid[b].foe = a;
+    avoid[b].until_ms = until_ms;
+}
+
+void matchmaker_forget(int conn)
+{
+    int i;
+    if (!conn_ok(conn))
+        return;
+    avoid_init();
+    avoid[conn].foe = -1;
+    for (i = 0; i < TTT_MAX_CLIENTS; i++)
+        if (avoid[i].foe == conn)
+            avoid[i].foe = -1;
+}
+
 /* How far from its own rating queue[i] accepts, given how long it waited. */
 static long long window_of(int i, long long now_ms)
 {
@@ -92,8 +149,8 @@ void matchmaker_tick(long long now_ms, mm_pair_fn on_pair, void *user)
          * joined earlier wins (strict <). */
         for (j = 0; j < count; j++) {
             int gap;
-            if (j == i)
-                continue;
+            if (j == i || avoided(queue[i].conn, queue[j].conn, now_ms))
+                continue;   /* yourself, or the foe you just left */
             gap = queue[i].rating - queue[j].rating;
             if (gap < 0)
                 gap = -gap;
