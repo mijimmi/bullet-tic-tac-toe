@@ -80,7 +80,10 @@ void alert_set_score(alert_scene *a, int wins, int losses, int draws)
     a->draws = draws;
 }
 
-static int foe_kind(const alert_scene *a) { return a->kind != ALERT_YOU_DROPPED; }
+static int foe_kind(const alert_scene *a)
+{
+    return a->kind != ALERT_YOU_DROPPED && a->kind != ALERT_NO_SERVER;
+}
 
 static Rectangle card(void) { return (Rectangle){ CARD_X, CARD_Y, CARD_W, CARD_H }; }
 static Rectangle main_button(const alert_scene *a)
@@ -207,6 +210,13 @@ void alert_draw(const alert_scene *a)
         line1 = "LOST THE CONNECTION TO THE SERVER";
         line2 = a->mid_round ? "THE ROUND COUNTS AS A FORFEIT" : "";
         break;
+    case ALERT_NO_SERVER:
+        tab = "NO SERVER";
+        accent = (Color){ 110, 98, 150, 255 };
+        tab_fill = UI_CREAM;
+        line1 = a->by_address ? "NO ANSWER FROM THAT ADDRESS" : "NO SERVER FOUND ON THIS NETWORK";
+        line2 = a->by_address ? "CHECK THE --server ADDRESS" : "TRY --server IPV4:PORT";
+        break;
     case ALERT_FOE_DROPPED:
         tab = "DISCONNECTED";
         accent = UI_CORAL;
@@ -242,13 +252,15 @@ void alert_draw(const alert_scene *a)
     ui_card(r, accent, 63.0f, a->time, in);
     tab_w = ui_snap(ui_measure_text(ui_font(), tab, 15.0f, 1.5f).x + 36.0f);   /* sized to its words */
     ui_tab((Rectangle){ cx - tab_w / 2.0f, r.y - 15.0f, tab_w, 27.0f }, tab_fill, tab, 15.0f,
-           a->kind == ALERT_YOU_DROPPED ? UI_INK : WHITE, in);
+           !foe_kind(a) ? UI_INK : WHITE, in);
     if (a->kind == ALERT_YOU_DROPPED)
         ui_shadow_text("YOU DISCONNECTED", cx, r.y + 17.0f, 30.0f, WHITE, in);
+    else if (a->kind == ALERT_NO_SERVER)
+        ui_shadow_text("NO SERVER FOUND", cx, r.y + 17.0f, 30.0f, WHITE, in);
     else
         headline(name, suffix, cx, r.y + 17.0f, r.width - 48.0f, in);
 
-    if (a->kind == ALERT_YOU_DROPPED || a->kind == ALERT_FOE_DROPPED)
+    if (!foe_kind(a) || a->kind == ALERT_FOE_DROPPED)
         draw_unplugged(cx, r.y + 87.0f, a->time, in);
     else
         draw_walkout(cx, r.y + 87.0f, a->time, in);

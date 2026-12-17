@@ -4,6 +4,7 @@
  *
  *   ALERT_YOU_DROPPED   the connection to the server dropped (mid-round
  *                       that round counts as a forfeit); BACK TO TITLE
+ *   ALERT_NO_SERVER     couldn't find or reach a server; BACK TO TITLE
  *   ALERT_FOE_DROPPED   the foe disconnected mid-round: you win it by
  *                       FORFEIT and the match ends
  *   ALERT_FOE_LEFT      the foe left during the rematch choice (FIND NEW FOE
@@ -23,6 +24,7 @@
 typedef enum {
     ALERT_NONE = 0,
     ALERT_YOU_DROPPED,
+    ALERT_NO_SERVER,
     ALERT_FOE_DROPPED,
     ALERT_FOE_LEFT,
     ALERT_FOE_DECLINED,
@@ -36,6 +38,7 @@ typedef struct {
     float time;                      /* seconds since it opened */
     char  foe[TTT_MAX_NICK + 1];
     int   mid_round;                 /* ALERT_YOU_DROPPED: a round was being played */
+    int   by_address;                /* ALERT_NO_SERVER: --server gave the address */
     int   has_score, wins, losses, draws;
 } alert_scene;
 
