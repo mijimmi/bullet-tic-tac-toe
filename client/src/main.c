@@ -510,6 +510,12 @@ int main(int argc, char **argv)
                         current = SCENE_LOGIN;
                         whiteout = 0.6f;
                     }
+                    /* Both picked FIND NEW FOE at once: the foe's LEAVE had
+                     * already put us back in line, so ours took us out of it.
+                     * Cancelling goes straight to the title, so on the queue
+                     * screen we still want a foe: get back in line. */
+                    else if (current == SCENE_QUEUE)
+                        send_line(net, local, "JOIN");
                     break;
                 default:
                     /* TODO(client): the rest -> update state / scene */
