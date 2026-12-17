@@ -22,6 +22,12 @@ int ttt_socket_set_nonblocking(ttt_socket s)
     return ioctlsocket(s, FIONBIO, &on) == 0 ? 0 : -1;
 }
 
+int ttt_socket_set_nodelay(ttt_socket s)
+{
+    int on = 1;
+    return setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&on, sizeof on) == 0 ? 0 : -1;
+}
+
 int ttt_socket_would_block(void)
 {
     return WSAGetLastError() == WSAEWOULDBLOCK;
@@ -36,6 +42,7 @@ long long ttt_now_ms(void)
 
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/tcp.h>
 #include <signal.h>
 #include <time.h>
 
@@ -56,6 +63,12 @@ int ttt_socket_set_nonblocking(ttt_socket s)
     if (flags < 0)
         return -1;
     return fcntl(s, F_SETFL, flags | O_NONBLOCK) == 0 ? 0 : -1;
+}
+
+int ttt_socket_set_nodelay(ttt_socket s)
+{
+    int on = 1;
+    return setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on) == 0 ? 0 : -1;
 }
 
 int ttt_socket_would_block(void)

@@ -41,6 +41,10 @@ void ttt_socket_close(ttt_socket s);
 /* Returns 0 on success, -1 on failure. */
 int  ttt_socket_set_nonblocking(ttt_socket s);
 
+/* Turns Nagle's algorithm off, so each small write goes out at once instead
+ * of waiting for the previous one to be acknowledged. Returns 0 on success. */
+int  ttt_socket_set_nodelay(ttt_socket s);
+
 /* 1 if the last socket call failed only because it would block
  * (EAGAIN/EWOULDBLOCK, WSAEWOULDBLOCK), else 0. */
 int  ttt_socket_would_block(void);

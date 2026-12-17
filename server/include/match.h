@@ -1,40 +1,44 @@
 /*
- * match.h - one running game between two connections.
+ * match.h - one match (a set of rounds) between two connections.
  *
- * Owns the board and the two bullet clocks. Only the side to move has a
- * running clock. When a clock reaches 0 that player loses by TIMEOUT.
+ * Pure state: no sockets and no I/O. server.c owns the messages and checks
+ * the ready/rematch deadline; the board and both bullet clocks live in
+ * ttt_round (common/src/round.c), the match score in ttt_set.
  */
 #ifndef TTT_MATCH_H
 #define TTT_MATCH_H
 
-#include "board.h"
-
-typedef enum {
-    MATCH_END_NONE = 0,
-    MATCH_END_LINE,     /* three in a row  */
-    MATCH_END_DRAW,     /* board full      */
-    MATCH_END_TIMEOUT,  /* clock ran out   */
-    MATCH_END_FORFEIT   /* player left     */
-} match_end_reason;
+#include "round.h"
+#include "set.h"
 
 typedef struct {
-    int        id;
-    int        conn_x, conn_o;      /* indexes into the server's clients */
-    ttt_board  board;
-    long long  x_ms_left, o_ms_left;
-    long long  turn_started_ms;     /* ttt_now_ms() when this turn began */
-    match_end_reason end;
+    int       active;          /* 1 while this slot holds a match          */
+    int       a, b;            /* connection ids; a is "side A" of the set */
+    int       x_conn, o_conn;  /* connection playing X / O this round      */
+    int       round_no;        /* 1..TTT_SET_MAX_ROUNDS                    */
+    ttt_round round;           /* board + both bullet clocks               */
+    ttt_set   set;             /* a = a, b = b; sides flip every round     */
+    long long deadline;        /* ttt_now_ms() the ready check or rematch
+                                  window gives up                           */
 } match;
 
-void match_start(match *m, int id, int conn_x, int conn_o, long long now_ms);
+/* Round 1 between a and b (x_conn plays X): 0-0 match score, ready check
+ * ending TTT_READY_MS from now_ms. */
+void match_init(match *m, int a, int b, int x_conn, long long now_ms);
 
-/* Applies a move from conn. Returns a ttt_move_result. */
-int  match_play(match *m, int conn, int cell, long long now_ms);
+/* Fresh board and clocks for this round. X's clock only starts running at
+ * start_ms: pass now + TTT_GET_READY_MS so nobody loses time while the
+ * board appears. */
+void match_start_round(match *m, long long start_ms);
 
-/* Checks clocks; sets m->end on timeout. Returns 1 if the match ended. */
-int  match_tick(match *m, long long now_ms);
+/* The mark conn plays this round (conn is x_conn or o_conn). */
+ttt_mark match_mark_of(const match *m, int conn);
 
-/* Milliseconds until the side to move flags (for the select() timeout). */
-long long match_ms_until_timeout(const match *m, long long now_ms);
+/* The connection that won the round, or -1 for a draw. */
+int match_winner_conn(const match *m);
+
+/* The round's score from side a's point of view: 1 (a won), -1 (b won),
+ * 0 (draw). Pass it to ttt_set_record(). */
+int match_result_for_a(const match *m);
 
 #endif

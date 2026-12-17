@@ -7,6 +7,8 @@
  */
 #include "matchmaker.h"
 
+#include <string.h>
+
 #include "protocol.h"
 
 typedef struct {
@@ -42,6 +44,22 @@ void matchmaker_enqueue(int conn, int rating, long long now_ms)
     queue[count].conn = conn;
     queue[count].rating = rating;
     queue[count].joined_ms = now_ms;
+    count++;
+}
+
+void matchmaker_enqueue_front(int conn, int rating, long long now_ms)
+{
+    int i = index_of(conn);
+
+    if (i < 0 && count == TTT_MAX_CLIENTS)
+        return;   /* full */
+    if (i >= 0)
+        remove_at(i);   /* already waiting: move them to the front */
+
+    memmove(&queue[1], &queue[0], (size_t)count * sizeof queue[0]);
+    queue[0].conn = conn;
+    queue[0].rating = rating;
+    queue[0].joined_ms = now_ms;
     count++;
 }
 

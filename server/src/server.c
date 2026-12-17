@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "discovery.h"
+#include "match.h"
 #include "matchmaker.h"
 #include "net.h"
 #include "players.h"
@@ -40,11 +41,22 @@ typedef struct {
     int            closing;                 /* drop it at the end of this pass */
     int            foe;                     /* opponent's id once MATCHED, else -1 */
     char           side;                    /* 'X' or 'O' this round */
+    int            ready;                   /* sent READY in the ready check */
 } client;
 
 static client clients[TTT_MAX_CLIENTS];
 
+/* One slot per match in progress (a pair of connections); free when active
+ * is 0. A connection is never in two matches at once. */
+static match matches[TTT_MAX_CLIENTS];
+
+/* Where ratings and stats are saved after each round; NULL (or "") keeps them
+ * in memory only. Set in server_run(). */
+static const char *stats_save_path;
+
 static player_stats stats_of(const char *nick);   /* below, with the commands */
+static match *match_of(int id);                   /* below, with the rounds   */
+static void end_round(match *m, long long now_ms);/* below, with the rounds   */
 
 static void server_log(const char *fmt, ...)
 {
@@ -107,23 +119,78 @@ static int add_client(ttt_socket s)
 static void remove_client(int id)
 {
     client *c = &clients[id];
+    ttt_conn_state state = c->state;
+    long long now = ttt_now_ms();
     char junk[512];
 
-    /* Leaving while queued: nobody should get paired with a ghost. */
-    if (c->state == TTT_STATE_WAITING)
+    /* Undo whatever the client was part of, then let the foe know. */
+    switch (state) {
+    case TTT_STATE_WAITING:
+        /* Nobody should get paired with a ghost. */
         matchmaker_remove(id);
+        break;
 
-    /* Leaving while MATCHED counts as not ready: the foe goes straight back
-     * into the queue instead of waiting for someone who's gone.
-     * Later steps: IN_GAME (forfeit) and ROUND_OVER. */
-    if (c->state == TTT_STATE_MATCHED && c->foe >= 0) {
-        client *f = &clients[c->foe];
-        if (f->sock != TTT_INVALID_SOCKET && f->state == TTT_STATE_MATCHED) {
+    case TTT_STATE_MATCHED: {
+        /* Leaving during the ready check counts as not ready: the foe goes
+         * straight back into the queue instead of waiting for someone gone.
+         * One who had already sent READY goes to the front of it. */
+        match *m = match_of(id);
+        client *f = c->foe >= 0 ? &clients[c->foe] : NULL;
+        if (m)
+            m->active = 0;
+        if (f && f->sock != TTT_INVALID_SOCKET && !f->closing && f->state == TTT_STATE_MATCHED) {
+            int had_ready = f->ready;   /* check before it's cleared */
             f->state = TTT_STATE_WAITING;
             f->foe = -1;
-            matchmaker_enqueue(c->foe, stats_of(f->nick).rating, ttt_now_ms());
+            f->ready = 0;
+            if (had_ready)
+                matchmaker_enqueue_front(c->foe, stats_of(f->nick).rating, now);
+            else
+                matchmaker_enqueue(c->foe, stats_of(f->nick).rating, now);
             send_line(c->foe, "%d QUEUED", (int)TTT_OK_QUEUED);
         }
+        break;
+    }
+
+    case TTT_STATE_IN_GAME: {
+        /* Leaving mid-round: the foe wins the round by FORFEIT, the match
+         * ends there, and the foe goes back into the queue. */
+        match *m = match_of(id);
+        int foe = c->foe;
+        if (m) {
+            ttt_round_forfeit(&m->round, (ttt_mark)c->side, now);
+            end_round(m, now);
+            m->active = 0;
+        }
+        if (foe >= 0 && clients[foe].sock != TTT_INVALID_SOCKET && !clients[foe].closing) {
+            clients[foe].state = TTT_STATE_WAITING;
+            clients[foe].foe = -1;
+            matchmaker_enqueue(foe, stats_of(clients[foe].nick).rating, now);
+            send_line(foe, "%d QUEUED", (int)TTT_OK_QUEUED);
+        }
+        break;
+    }
+
+    case TTT_STATE_ROUND_OVER: {
+        /* The match is still open (REMATCH/LEAVE arrive in the next step);
+         * closing the connection ends it for the foe too, so the slot is
+         * freed and the foe isn't left waiting on someone gone. */
+        match *m = match_of(id);
+        int foe = c->foe;
+        if (m)
+            m->active = 0;
+        if (foe >= 0 && clients[foe].sock != TTT_INVALID_SOCKET && !clients[foe].closing &&
+            clients[foe].state == TTT_STATE_ROUND_OVER) {
+            clients[foe].state = TTT_STATE_WAITING;
+            clients[foe].foe = -1;
+            matchmaker_enqueue(foe, stats_of(clients[foe].nick).rating, now);
+            send_line(foe, "%d QUEUED", (int)TTT_OK_QUEUED);
+        }
+        break;
+    }
+
+    default:
+        break;
     }
     server_log("client %d disconnected%s%s", id, c->nick[0] ? ": " : "", c->nick);
 
@@ -140,6 +207,245 @@ static void remove_client(int id)
         ;   /* non-blocking: stops as soon as nothing more is waiting */
     ttt_socket_close(c->sock);
     c->sock = TTT_INVALID_SOCKET;
+}
+
+/* ---- Matches and rounds ----------------------------------------------------- */
+
+/* The match id is playing in, or NULL. */
+static match *match_of(int id)
+{
+    int i;
+    for (i = 0; i < TTT_MAX_CLIENTS; i++)
+        if (matches[i].active && (matches[i].a == id || matches[i].b == id))
+            return &matches[i];
+    return NULL;
+}
+
+/* A free match slot, or NULL (there is always one: a match holds two clients). */
+static match *free_match(void)
+{
+    int i;
+    for (i = 0; i < TTT_MAX_CLIENTS; i++)
+        if (!matches[i].active)
+            return &matches[i];
+    return NULL;
+}
+
+/* 230 BOARD: the board, whose turn it is, and both clocks as of now. */
+static void send_board(int id, const match *m, long long now)
+{
+    char cells[TTT_BOARD_CELLS + 1];
+    ttt_board_to_string(&m->round.board, cells);
+    send_line(id, "%d BOARD %s %c %lld %lld", (int)TTT_EV_BOARD, cells,
+              ttt_round_turn_char(&m->round), ttt_round_ms_left(&m->round, TTT_X, now),
+              ttt_round_ms_left(&m->round, TTT_O, now));
+}
+
+/* The round is over (LINE, FULL, TIMEOUT or FORFEIT): record the match score
+ * and both players' ratings, then send 230 BOARD, 240 RESULT and 231 SET to
+ * both players. The rematch window opens now: TTT_ROUND_END_MS + TTT_REMATCH_MS
+ * for both to send REMATCH or LEAVE (see PROTOCOL.md, "Rounds and rematches"). */
+static void end_round(match *m, long long now)
+{
+    static const char *const REASONS[] = { "-", "LINE", "FULL", "TIMEOUT", "FORFEIT" };
+    client *cx = &clients[m->x_conn];
+    client *co = &clients[m->o_conn];
+    player_stats *px = players_get_or_create(cx->nick);
+    player_stats *po = players_get_or_create(co->nick);
+    double score_x = m->round.winner == TTT_X   ? TTT_SCORE_WIN
+                     : m->round.winner == TTT_O ? TTT_SCORE_LOSS
+                                                : TTT_SCORE_DRAW;
+    int delta_x = 0, rating_x, rating_o, winner, pair[2], k;
+
+    ttt_set_record(&m->set, match_result_for_a(m));
+    if (px && po) {
+        delta_x = players_record_round(px, po, score_x);
+        if (players_save(stats_save_path) != 0)
+            server_log("warning: couldn't save stats to '%s'", stats_save_path);
+        rating_x = px->rating;
+        rating_o = po->rating;
+    } else {
+        rating_x = stats_of(cx->nick).rating;
+        rating_o = stats_of(co->nick).rating;
+    }
+    winner = match_winner_conn(m);
+
+    /* Change state first, then notify. */
+    pair[0] = m->a;
+    pair[1] = m->b;
+    for (k = 0; k < 2; k++)
+        clients[pair[k]].state = TTT_STATE_ROUND_OVER;
+    m->deadline = now + TTT_ROUND_END_MS + TTT_REMATCH_MS;
+
+    for (k = 0; k < 2; k++) {
+        int me = pair[k];
+        int is_x = me == m->x_conn;
+        const char *word = winner < 0 ? "DRAW" : (winner == me ? "WIN" : "LOSS");
+
+        send_board(me, m, now);
+        send_line(me, "%d RESULT %s %s %d %+d", (int)TTT_EV_RESULT, word, REASONS[m->round.end],
+                  is_x ? rating_x : rating_o, is_x ? delta_x : -delta_x);
+        send_line(me, "%d SET %d %d %d %d", (int)TTT_EV_SET,
+                  me == m->a ? m->set.wins_a : m->set.wins_b,
+                  me == m->a ? m->set.wins_b : m->set.wins_a, m->set.draws, ttt_set_over(&m->set));
+    }
+    server_log("round over (%s): %s (X) vs %s (O)", REASONS[m->round.end], cx->nick, co->nick);
+}
+
+/* Both players readied: fresh board and clocks, 230 BOARD to both. X's clock
+ * only starts running TTT_GET_READY_MS from now (GET READY), so nobody loses
+ * time while the board appears. */
+static void start_round(match *m, long long now)
+{
+    int pair[2], k;
+
+    match_start_round(m, now + TTT_GET_READY_MS);
+    pair[0] = m->a;
+    pair[1] = m->b;
+    for (k = 0; k < 2; k++) {
+        clients[pair[k]].state = TTT_STATE_IN_GAME;
+        clients[pair[k]].ready = 0;
+    }
+    for (k = 0; k < 2; k++)
+        send_board(pair[k], m, now);
+}
+
+/* The ready check ran out: nobody loses rating and the round never starts.
+ * A player who sent READY gets 210 QUEUED at the front of the queue; one who
+ * didn't is back in the lobby with 211 LEFT_QUEUE. */
+static void fail_ready_check(match *m, long long now)
+{
+    int pair[2], k;
+
+    pair[0] = m->a;
+    pair[1] = m->b;
+    m->active = 0;
+
+    /* Change state first, then notify. */
+    for (k = 0; k < 2; k++) {
+        client *c = &clients[pair[k]];
+        if (c->ready) {
+            c->state = TTT_STATE_WAITING;
+            matchmaker_enqueue_front(pair[k], stats_of(c->nick).rating, now);
+        } else {
+            c->state = TTT_STATE_LOBBY;
+        }
+    }
+    for (k = 0; k < 2; k++) {
+        client *c = &clients[pair[k]];
+        if (c->ready)
+            send_line(pair[k], "%d QUEUED", (int)TTT_OK_QUEUED);
+        else
+            send_line(pair[k], "%d LEFT_QUEUE", (int)TTT_OK_LEFT_QUEUE);
+        c->ready = 0;
+    }
+    server_log("ready check failed: %s vs %s", clients[m->a].nick, clients[m->b].nick);
+}
+
+/* The match ends and both players (whoever is still connected) go back into
+ * the queue with 210 QUEUED. */
+static void requeue_match(match *m, long long now)
+{
+    int pair[2], k;
+
+    pair[0] = m->a;
+    pair[1] = m->b;
+    m->active = 0;
+
+    /* Change state first, then notify. */
+    for (k = 0; k < 2; k++) {
+        client *c = &clients[pair[k]];
+        if (c->sock == TTT_INVALID_SOCKET || c->closing)
+            continue;
+        c->state = TTT_STATE_WAITING;
+        c->foe = -1;
+        c->ready = 0;
+        matchmaker_enqueue(pair[k], stats_of(c->nick).rating, now);
+    }
+    for (k = 0; k < 2; k++) {
+        client *c = &clients[pair[k]];
+        if (c->sock != TTT_INVALID_SOCKET && !c->closing)
+            send_line(pair[k], "%d QUEUED", (int)TTT_OK_QUEUED);
+    }
+}
+
+/* LEAVE in ROUND_OVER: the match ends and both players go back into the
+ * queue, so neither is left waiting on the other. */
+static void leave_match(int id, long long now)
+{
+    match *m = match_of(id);
+
+    if (!m)
+        return;   /* can't happen: ROUND_OVER always belongs to a match */
+    server_log("match left: %s vs %s", clients[m->a].nick, clients[m->b].nick);
+    requeue_match(m, now);
+}
+
+/* The rematch window (TTT_ROUND_END_MS + TTT_REMATCH_MS after the RESULT)
+ * ran out with both players still ROUND_OVER. When the match is over
+ * (231 SET ... 1), both go back into the queue. Otherwise REMATCH isn't
+ * implemented yet, so nobody asked for another round and both go back to
+ * the lobby with 211 LEFT_QUEUE. */
+static void rematch_timeout(match *m, long long now)
+{
+    int pair[2], k;
+
+    if (ttt_set_over(&m->set)) {
+        server_log("rematch window closed (set over): %s vs %s", clients[m->a].nick, clients[m->b].nick);
+        requeue_match(m, now);
+        return;
+    }
+    server_log("rematch window closed: %s vs %s", clients[m->a].nick, clients[m->b].nick);
+    pair[0] = m->a;
+    pair[1] = m->b;
+    m->active = 0;
+
+    /* Change state first, then notify. */
+    for (k = 0; k < 2; k++) {
+        client *c = &clients[pair[k]];
+        if (c->sock == TTT_INVALID_SOCKET || c->closing)
+            continue;
+        c->state = TTT_STATE_LOBBY;
+        c->foe = -1;
+        c->ready = 0;
+    }
+    for (k = 0; k < 2; k++) {
+        client *c = &clients[pair[k]];
+        if (c->sock != TTT_INVALID_SOCKET && !c->closing)
+            send_line(pair[k], "%d LEFT_QUEUE", (int)TTT_OK_LEFT_QUEUE);
+    }
+}
+
+/* Ready-check and rematch deadlines and the bullet clocks. Runs after the
+ * disconnects are handled, so it never touches a slot that just went away. */
+static void tick_matches(long long now)
+{
+    int i;
+
+    for (i = 0; i < TTT_MAX_CLIENTS; i++) {
+        match *m = &matches[i];
+        if (!m->active)
+            continue;
+
+        /* Ready check ran out while both were still MATCHED. */
+        if (clients[m->a].state == TTT_STATE_MATCHED && clients[m->b].state == TTT_STATE_MATCHED &&
+            now >= m->deadline) {
+            fail_ready_check(m, now);
+            continue;
+        }
+
+        /* Rematch window ran out while both were still ROUND_OVER. */
+        if (clients[m->a].state == TTT_STATE_ROUND_OVER &&
+            clients[m->b].state == TTT_STATE_ROUND_OVER && now >= m->deadline) {
+            rematch_timeout(m, now);
+            continue;
+        }
+
+        /* The side to move's clock reached 0: it loses on TIMEOUT. */
+        if (clients[m->a].state == TTT_STATE_IN_GAME && clients[m->b].state == TTT_STATE_IN_GAME &&
+            ttt_round_tick(&m->round, now))
+            end_round(m, now);
+    }
 }
 
 /* ---- Lines ------------------------------------------------------------------ */
@@ -251,14 +557,89 @@ static void cmd_leave(int id)
         send_line(id, "%d LEFT_QUEUE", (int)TTT_OK_LEFT_QUEUE);
         return;
     }
-    /* ROUND_OVER: "leave match" ends it, both back in the queue (later step). */
-    send_error(id, TTT_ERR_SERVER, "SERVER_ERROR not implemented yet");
+    /* ROUND_OVER: "leave match" ends it and both go back into the queue. */
+    leave_match(id, ttt_now_ms());
 }
 
-/* Placeholders: the state check already passed; the rest comes later. */
-static void cmd_ready(int id)              { send_error(id, TTT_ERR_SERVER, "SERVER_ERROR not implemented yet"); }
-static void cmd_rematch(int id)            { send_error(id, TTT_ERR_SERVER, "SERVER_ERROR not implemented yet"); }
-static void cmd_move(int id, const char *a){ (void)a; send_error(id, TTT_ERR_SERVER, "SERVER_ERROR not implemented yet"); }
+/* READY: the sender gets nothing back; the foe gets 222 OPP_READY. Once both
+ * have sent READY the round starts: 230 BOARD to both (first clock to move
+ * only starts running TTT_GET_READY_MS later). A second READY is ignored. */
+static void cmd_ready(int id)
+{
+    client *c = &clients[id];
+    client *f;
+    match *m;
+
+    if (c->ready)
+        return;   /* already in: only the foe's READY can start the round */
+    if (c->foe < 0 || clients[c->foe].sock == TTT_INVALID_SOCKET || clients[c->foe].closing ||
+        clients[c->foe].state != TTT_STATE_MATCHED)
+        return;   /* foe is leaving: remove_client re-queues us at the end of this pass */
+
+    f = &clients[c->foe];
+    c->ready = 1;
+    send_line(c->foe, "%d OPP_READY", (int)TTT_EV_OPP_READY);
+    if (!f->ready || f->closing)
+        return;   /* wait for the foe to send READY too */
+
+    m = match_of(id);
+    if (m)
+        start_round(m, ttt_now_ms());
+}
+
+/* MOVE <cell>: 0..8, top-left to bottom-right. The mover's clock is charged
+ * first (in ttt_round_move): if it ran out the mover loses on TIMEOUT even
+ * though the move itself was legal. A rejected move changes nothing. */
+static void cmd_move(int id, const char *arg)
+{
+    match *m = match_of(id);
+    char *end;
+    long cell;
+    ttt_move_result res;
+    long long now = ttt_now_ms();
+
+    if (!m) {
+        send_error(id, TTT_ERR_WRONG_STATE, "WRONG_STATE");
+        return;
+    }
+    /* GET READY: the board is up, but the round (and X's clock) only starts
+     * TTT_GET_READY_MS after both readied. */
+    if (now < m->round.turn_started_ms) {
+        send_error(id, TTT_ERR_WRONG_STATE, "WRONG_STATE");
+        return;
+    }
+    cell = strtol(arg, &end, 10);
+    if (arg[0] == '\0' || *end != '\0' || cell < 0 || cell > TTT_BOARD_CELLS - 1) {
+        send_error(id, TTT_ERR_BAD_CELL, "BAD_CELL");
+        return;
+    }
+    res = ttt_round_move(&m->round, match_mark_of(m, id), (int)cell, now);
+    if (res == TTT_MOVE_BAD_CELL) {
+        send_error(id, TTT_ERR_BAD_CELL, "BAD_CELL");
+        return;
+    }
+    if (res == TTT_MOVE_CELL_TAKEN) {
+        send_error(id, TTT_ERR_CELL_TAKEN, "CELL_TAKEN");
+        return;
+    }
+    if (res == TTT_MOVE_NOT_YOUR_TURN) {
+        send_error(id, TTT_ERR_NOT_YOUR_TURN, "NOT_YOUR_TURN");
+        return;
+    }
+    if (res == TTT_MOVE_GAME_OVER) {
+        end_round(m, now);   /* the mover's clock ran out: TIMEOUT */
+        return;
+    }
+    if (m->round.end != TTT_END_NONE)
+        end_round(m, now);   /* a line or a full board */
+    else {
+        send_board(m->a, m, now);
+        send_board(m->b, m, now);
+    }
+}
+
+/* REMATCH / LEAVE in ROUND_OVER: the next step. */
+static void cmd_rematch(int id) { send_error(id, TTT_ERR_SERVER, "SERVER_ERROR not implemented yet"); }
 
 /* STATS [nick]: Someone logged in who has no games recorded yet gets fresh numbers; 
  * a nick that's neither saved nor online (or an invalid one) gets 410, 
@@ -410,6 +791,10 @@ static void accept_client(ttt_socket listener)
         ttt_socket_close(s);
         return;
     }
+    /* Send each line at once. With Nagle on, a 230 BOARD could sit in the
+     * buffer until the previous one is acknowledged while a clock runs. */
+    if (ttt_socket_set_nodelay(s) != 0)
+        server_log("warning: couldn't turn off Nagle's algorithm");
     id = add_client(s);
     if (id < 0) {
         const char full[] = "500 SERVER_ERROR server full\n";
@@ -423,15 +808,35 @@ static void accept_client(ttt_socket listener)
 
 /* ---- Pairing ---------------------------------------------------------------- */
 
-/* The matchmaker paired a and b: flip the coin for X and O and tell both.
- * Round 1; the ready check (TTT_READY_MS) comes next. */
+/* The matchmaker paired a and b: flip the coin for X and O, start a fresh
+ * match and tell both (220 MATCH: round 1). The ready check (TTT_READY_MS)
+ * comes next. */
 static void on_pair(int a, int b, void *user)
 {
+    long long now = ttt_now_ms();
+    match *m = free_match();
     int x = (rand() & 1) ? a : b;
     int pair[2];
     int k;
 
     (void)user;
+    if (!m) {
+        /* Can't happen (a match holds two clients and there are slots for
+         * TTT_MAX_CLIENTS), but don't put them back in the queue:
+         * matchmaker_tick would pair the same two again and again. Both go
+         * back to the lobby with 211 instead. */
+        server_log("no free match slot for %s and %s; sent both back to the lobby",
+                   clients[a].nick, clients[b].nick);
+        pair[0] = a;
+        pair[1] = b;
+        for (k = 0; k < 2; k++) {
+            clients[pair[k]].state = TTT_STATE_LOBBY;
+            clients[pair[k]].foe = -1;
+            send_line(pair[k], "%d LEFT_QUEUE", (int)TTT_OK_LEFT_QUEUE);
+        }
+        return;
+    }
+    match_init(m, a, b, x, now);
     pair[0] = a;
     pair[1] = b;
     for (k = 0; k < 2; k++) {
@@ -439,11 +844,12 @@ static void on_pair(int a, int b, void *user)
         clients[me].state = TTT_STATE_MATCHED;
         clients[me].foe = foe;
         clients[me].side = me == x ? 'X' : 'O';
+        clients[me].ready = 0;
     }
     for (k = 0; k < 2; k++) {
         int me = pair[k], foe = pair[1 - k];
-        send_line(me, "%d MATCH %c %s %d %d 1", (int)TTT_EV_MATCH, clients[me].side,
-                  clients[foe].nick, stats_of(clients[foe].nick).rating, TTT_CLOCK_MS);
+        send_line(me, "%d MATCH %c %s %d %d %d", (int)TTT_EV_MATCH, clients[me].side,
+                  clients[foe].nick, stats_of(clients[foe].nick).rating, TTT_CLOCK_MS, m->round_no);
     }
     server_log("paired %s (%c) with %s (%c)", clients[a].nick, clients[a].side,
                clients[b].nick, clients[b].side);
@@ -451,11 +857,40 @@ static void on_pair(int a, int b, void *user)
 
 /* ---- The loop --------------------------------------------------------------- */
 
-/* How long select() may sleep. Later steps shorten it to the nearest game
- * clock or ready/rematch deadline; for now nothing is waiting on time. */
+/* How long select() may sleep: the nearest ready-check or rematch deadline or
+ * bullet clock, and never more than 1 s (so the matchmaker gets a look in). */
 static long long ms_until_next_deadline(void)
 {
-    return 1000;
+    long long now = ttt_now_ms();
+    long long wait = 1000;
+    int i;
+
+    for (i = 0; i < TTT_MAX_CLIENTS; i++) {
+        const match *m = &matches[i];
+        long long left;
+
+        if (!m->active)
+            continue;
+        /* Ready check: MATCHED until both have sent READY. */
+        if (clients[m->a].state == TTT_STATE_MATCHED || clients[m->b].state == TTT_STATE_MATCHED) {
+            left = m->deadline - now;
+            if (left < wait)
+                wait = left;
+        }
+        /* Rematch window: ROUND_OVER until someone leaves or the time is up. */
+        if (clients[m->a].state == TTT_STATE_ROUND_OVER || clients[m->b].state == TTT_STATE_ROUND_OVER) {
+            left = m->deadline - now;
+            if (left < wait)
+                wait = left;
+        }
+        /* Bullet clocks: the side to move's time left. */
+        if (clients[m->a].state == TTT_STATE_IN_GAME && clients[m->b].state == TTT_STATE_IN_GAME) {
+            left = ttt_round_ms_until_timeout(&m->round, now);
+            if (left >= 0 && left < wait)
+                wait = left;
+        }
+    }
+    return wait < 0 ? 0 : wait;
 }
 
 int server_run(const server_config *cfg)
@@ -464,8 +899,10 @@ int server_run(const server_config *cfg)
     const char *save_path = cfg->stats_path;   /* NULL: don't save this run */
     int i;
 
-    for (i = 0; i < TTT_MAX_CLIENTS; i++)
+    for (i = 0; i < TTT_MAX_CLIENTS; i++) {
         clients[i].sock = TTT_INVALID_SOCKET;
+        matches[i].active = 0;
+    }
     srand((unsigned)ttt_now_ms());   /* a different coin flip every run */
 
     /* Saved stats, if any. A failed load may have read only part of the
@@ -479,6 +916,7 @@ int server_run(const server_config *cfg)
         server_log("stats file: %s", save_path);
     else
         server_log("stats kept in memory only");
+    stats_save_path = save_path;
 
     listener = open_listen_socket(cfg->tcp_port);
     if (listener == TTT_INVALID_SOCKET) {
@@ -498,7 +936,7 @@ int server_run(const server_config *cfg)
     for (;;) {
         fd_set readable;
         struct timeval tv;
-        long long wait_ms = ms_until_next_deadline();
+        long long now, wait_ms = ms_until_next_deadline();
         int ready;
 #ifndef _WIN32
         int max_fd = (int)listener;   /* POSIX wants the highest fd + 1 */
@@ -556,12 +994,12 @@ int server_run(const server_config *cfg)
 
         /* 5. Pair whoever can be paired now. After step 4, so nobody gets
          * paired with someone who just left. */
-        matchmaker_tick(ttt_now_ms(), on_pair, NULL);
+        now = ttt_now_ms();
+        matchmaker_tick(now, on_pair, NULL);
 
-        /* Later steps: tick game clocks and the ready/rematch deadlines.
-         * When a round ends: players_get_or_create both nicks, then delta =
-         * players_record_round(winner-or-X, other, score) for 240 RESULT,
-         * then players_save(save_path). */
+        /* 6. Ready-check deadlines and the bullet clocks. After step 4 too,
+         * so a slot that just went away isn't touched. */
+        tick_matches(now);
     }
 
     if (udp != TTT_INVALID_SOCKET)
