@@ -1,6 +1,6 @@
 /*
  * title.h - the title screen (scene LOGIN): logo, the two foes, a
- * nickname box and a Play button.
+ * nickname box, a Play button, and SETTINGS and CREDITS buttons.
  */
 #ifndef TTT_TITLE_H
 #define TTT_TITLE_H
@@ -8,6 +8,8 @@
 #include "raylib.h"
 
 #include "gfx/rig.h"
+#include "scenes/credits.h"
+#include "scenes/settings.h"
 
 #include "protocol.h"
 
@@ -25,6 +27,9 @@ typedef struct {
     float shake;        /* > 0 while the name box shakes */
     float message_time; /* > 0 while the message below the box shows */
     const char *message;
+
+    credits_roll   credits;    /* these two go over the title while open */
+    settings_panel settings;
 } title_scene;
 
 void title_load(title_scene *t);

@@ -5,6 +5,7 @@
 
 #include "rlgl.h"
 
+#include "audio/sfx.h"
 #include "gfx/backdrop.h"
 #include "gfx/fx.h"
 
@@ -25,6 +26,7 @@
 #define MARK_SWEEP   0.05f   /* one cut crossing the cell */
 #define MARK_GAP     0.06f   /* the second cut follows */
 #define MARK_LIFE    1.2f
+#define MARK_VOLUME  0.45f   /* a move is a light tap next to the finish */
 
 /* The finish, from when the round ended. The last mark lands first. */
 #define FIN_DELAY    0.16f
@@ -87,7 +89,7 @@ static struct {
     Vector2   a, b;     /* the winning line, cell center to cell center */
     float     at;
     slash     cut;
-    int       landed, smashed, broke;
+    int       swung, landed, smashed, broke;
     crack     cracks[FIN_CRACKS];
     int       crack_n;
     shard     shards[MAX_SHARDS];
@@ -295,6 +297,7 @@ static void mark_smash(mark_fx *m)
 {
     int i;
     m->smashed = 1;
+    sfx_play_at(SFX_SMASH, MARK_VOLUME, fx_range(1.25f, 1.35f));
     shake(4.0f, 0.15f);
     flash_white = fmaxf(flash_white, 0.18f);
     burst(m->c, m->r, 10, 12, 260.0f);
@@ -311,6 +314,7 @@ static void fin_smash(void)
 {
     Vector2 mid = mul(add(fin.a, fin.b), 0.5f);
     fin.smashed = 1;
+    sfx_play(SFX_SMASH);
     shake(14.0f, 0.45f);
     flash_white = fmaxf(flash_white, 0.75f);
     burst(mid, 60.0f, 36, 34, 520.0f);
@@ -369,6 +373,7 @@ void strikes_mark(char side, Rectangle cell)
     m->at = t;
     h = fminf(cell.width, cell.height) * 0.42f;
     if (side == 'X') {
+        sfx_play_at(SFX_SLASH, MARK_VOLUME, fx_range(1.2f, 1.3f));
         make_slash(&m->cut[0], (Vector2){ m->c.x - h, m->c.y - h }, (Vector2){ m->c.x + h, m->c.y + h }, 6.0f, t, MARK_SWEEP);
         make_slash(&m->cut[1], (Vector2){ m->c.x + h, m->c.y - h }, (Vector2){ m->c.x - h, m->c.y + h }, -6.0f,
                    t + MARK_GAP, MARK_SWEEP);
@@ -453,6 +458,10 @@ void strikes_update(float dt)
 
     if (fin.on) {
         float f = t - fin.at;
+        if (fin.side == 'X' && !fin.swung && t >= fin.cut.at) {
+            fin.swung = 1;
+            sfx_play_at(SFX_SLASH, 1.2f, 0.9f);
+        }
         if (fin.side == 'X' && !fin.landed && t >= fin.cut.at + fin.cut.sweep) {
             fin.landed = 1;
             shake(10.0f, 0.35f);

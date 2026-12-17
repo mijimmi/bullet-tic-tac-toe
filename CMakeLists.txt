@@ -13,10 +13,10 @@ option(TTT_BUILD_TESTS  "Build unit tests"                         ON)
 # sources are not compiled with our flags.
 function(ttt_set_warnings target)
     if(MSVC)
-        target_compile_options(${target} PRIVATE /W4)
+        target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:C>:/W4>)
         target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
     else()
-        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra;-Wpedantic>")
     endif()
 endfunction()
 

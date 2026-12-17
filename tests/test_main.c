@@ -13,7 +13,9 @@
 #include "board.h"
 #include "match.h"
 #include "matchmaker.h"
+#include "net.h"
 #include "net/local_server.h"
+#include "net/net_client.h"
 #include "players.h"
 #include "protocol.h"
 #include "rating.h"
@@ -886,6 +888,335 @@ static void test_local_server_draws(void)
     local_server_destroy(s);
 }
 
+/* ---- net_client: real sockets, over the loopback interface -------------------- */
+/* A listening socket here plays the server. Discovery isn't covered: its
+ * reply has to come from port 45454 while discover() blocks, which would need
+ * a thread; check it by hand against ttt_server (see docs/). */
+
+#define NC_WAIT_MS 5000   /* a refused connect can take ~2 s on Windows */
+
+typedef struct {
+    ttt_socket  listener, srv;   /* the fake server: listening, and the accepted connection */
+    net_client *c;
+    int         port;
+} nc_pair;
+
+/* A listening socket on 127.0.0.1, any free port. */
+static ttt_socket nc_listen(int *port)
+{
+    struct sockaddr_in a;
+    socklen_t len = sizeof a;
+    ttt_socket s = socket(AF_INET, SOCK_STREAM, 0);
+
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (s == TTT_INVALID_SOCKET)
+        return s;
+    if (bind(s, (struct sockaddr *)&a, sizeof a) != 0 || listen(s, 4) != 0 ||
+        getsockname(s, (struct sockaddr *)&a, &len) != 0) {
+        ttt_socket_close(s);
+        return TTT_INVALID_SOCKET;
+    }
+    *port = ntohs(a.sin_port);
+    return s;
+}
+
+/* Polls until it returns something other than "nothing yet", or time is up. */
+static int nc_poll(net_client *c, net_message *m)
+{
+    long long end = ttt_now_ms() + NC_WAIT_MS;
+    int r;
+    while ((r = net_client_poll(c, m)) == 0 && ttt_now_ms() < end)
+        ;
+    return r;
+}
+
+/* 1 if a short stretch of polling brings nothing at all. */
+static int nc_quiet(net_client *c)
+{
+    net_message m;
+    long long end = ttt_now_ms() + 200;
+    while (ttt_now_ms() < end)
+        if (net_client_poll(c, &m) != 0)
+            return 0;
+    return 1;
+}
+
+static int nc_wait_connected(net_client *c)
+{
+    net_message m;
+    long long end = ttt_now_ms() + NC_WAIT_MS;
+    while (!net_client_is_connected(c) && ttt_now_ms() < end)
+        net_client_poll(c, &m);
+    return net_client_is_connected(c);
+}
+
+/* Accepts one connection, or returns TTT_INVALID_SOCKET if none arrives in time. */
+static ttt_socket nc_accept(ttt_socket listener)
+{
+    fd_set rd;
+    struct timeval tv;
+
+    tv.tv_sec = NC_WAIT_MS / 1000;
+    tv.tv_usec = (NC_WAIT_MS % 1000) * 1000;
+    FD_ZERO(&rd);
+    FD_SET(listener, &rd);
+    if (select((int)listener + 1, &rd, NULL, NULL, &tv) <= 0)
+        return TTT_INVALID_SOCKET;
+    return accept(listener, NULL, NULL);
+}
+
+/* Starts a client and a fake server joined to it. If first is set, that line
+ * is queued right after connect(), before the connection is known to be up. */
+static int nc_open(nc_pair *p, const char *first)
+{
+    memset(p, 0, sizeof *p);
+    p->listener = p->srv = TTT_INVALID_SOCKET;
+    p->c = net_client_create();
+    if (!p->c)
+        return 0;
+    p->listener = nc_listen(&p->port);
+    if (p->listener == TTT_INVALID_SOCKET || net_client_connect(p->c, "127.0.0.1", p->port) != 0)
+        return 0;
+    if (first)
+        CHECK(net_client_send(p->c, first) == 0);
+    p->srv = nc_accept(p->listener);
+    return p->srv != TTT_INVALID_SOCKET && nc_wait_connected(p->c);
+}
+
+static void nc_close(nc_pair *p)
+{
+    if (p->srv != TTT_INVALID_SOCKET)
+        ttt_socket_close(p->srv);
+    if (p->listener != TTT_INVALID_SOCKET)
+        ttt_socket_close(p->listener);
+    net_client_destroy(p->c);
+}
+
+static void nc_srv_send(nc_pair *p, const char *s)
+{
+    send(p->srv, s, (int)strlen(s), 0);
+}
+
+/* Reads up to want bytes the client sent, polling so its queue gets flushed. */
+static int nc_srv_read(nc_pair *p, char *buf, int want)
+{
+    net_message m;
+    int got = 0;
+    long long end = ttt_now_ms() + NC_WAIT_MS;
+
+    while (got < want && ttt_now_ms() < end) {
+        fd_set rd;
+        struct timeval tv = { 0, 0 };
+        net_client_poll(p->c, &m);
+        FD_ZERO(&rd);
+        FD_SET(p->srv, &rd);
+        if (select((int)p->srv + 1, &rd, NULL, NULL, &tv) > 0) {
+            int n = (int)recv(p->srv, buf + got, want - got, 0);
+            if (n <= 0)
+                break;
+            got += n;
+        }
+    }
+    buf[got] = '\0';
+    return got;
+}
+
+static void test_net_client(void)
+{
+    static char big[2100];
+    nc_pair p;
+    net_message m;
+    char buf[64];
+    int i;
+
+    CHECK(ttt_net_init() == 0);
+
+    /* Bad arguments, and a client that never connected. */
+    {
+        net_client *c = net_client_create();
+        char host[32];
+        int port;
+
+        CHECK(c != NULL);
+        CHECK(net_client_connect(c, "not an address", TTT_DEFAULT_TCP_PORT) == -1);
+        CHECK(net_client_connect(c, "127.0.0.1", 0) == -1);
+        CHECK(net_client_connect(c, "127.0.0.1", 70000) == -1);
+        CHECK(net_client_connect(c, NULL, TTT_DEFAULT_TCP_PORT) == -1);
+        CHECK(net_client_send(c, "JOIN") == -1);     /* nowhere to send it */
+        CHECK(net_client_poll(c, &m) == 0);          /* nothing yet, not a drop */
+        CHECK(!net_client_is_connected(c));
+        CHECK(net_client_discover(host, sizeof host, &port, 0) == -1);   /* no time to look */
+        CHECK(net_client_discover(host, 4, &port, 100) == -1);           /* room for no address */
+        CHECK(net_client_discover_start(c, 0) == -1);
+        CHECK(net_client_discover_start(NULL, 100) == -1);
+        CHECK(net_client_discover_poll(c, host, sizeof host, &port) == -1);
+        CHECK(net_client_discover_start(c, 5000) == 0);
+        net_client_discover_cancel(c);
+        CHECK(net_client_discover_poll(c, host, sizeof host, &port) == -1);
+        net_client_destroy(c);
+
+        CHECK(net_client_host_is_valid("127.0.0.1"));
+        CHECK(net_client_host_is_valid("192.168.1.42"));
+        CHECK(net_client_host_is_valid("localhost"));
+        CHECK(!net_client_host_is_valid(NULL));
+        CHECK(!net_client_host_is_valid(""));
+        CHECK(!net_client_host_is_valid("example.com"));
+        CHECK(!net_client_host_is_valid("::1"));
+        CHECK(!net_client_host_is_valid("999.0.0.1"));
+
+        CHECK(net_client_send(NULL, "JOIN") == -1);
+        CHECK(net_client_poll(NULL, &m) == 0);
+        CHECK(!net_client_is_connected(NULL));
+    }
+
+    /* Receiving: CRLF, pieces, several lines at once, junk in between. */
+    if (!nc_open(&p, NULL)) {
+        CHECK(0);
+        nc_close(&p);
+        goto done;
+    }
+    CHECK(net_client_is_connected(p.c));
+    nc_srv_send(&p, "200 WELCOME bob 1200 0 0 0 0 0\r\n");
+    CHECK(nc_poll(p.c, &m) == 1 && m.code == 200);
+    CHECK(strcmp(m.text, "WELCOME bob 1200 0 0 0 0 0") == 0);
+    CHECK(nc_quiet(p.c));
+
+    nc_srv_send(&p, "230 BOARD ....X.... O 35");   /* half a line: nothing yet */
+    CHECK(nc_quiet(p.c));
+    nc_srv_send(&p, "00 5000\n");
+    CHECK(nc_poll(p.c, &m) == 1 && m.code == 230);
+    CHECK(strcmp(m.text, "BOARD ....X.... O 3500 5000") == 0);
+
+    nc_srv_send(&p, "222 OPP_READY\n230 BOARD ......... X 5000 5000\n201 PONG\n");
+    CHECK(nc_poll(p.c, &m) == 1 && m.code == 222 && strcmp(m.text, "OPP_READY") == 0);
+    CHECK(nc_poll(p.c, &m) == 1 && m.code == 230);
+    CHECK(nc_poll(p.c, &m) == 1 && m.code == 201 && strcmp(m.text, "PONG") == 0);
+    CHECK(nc_quiet(p.c));
+
+    /* Lines that aren't "<3-digit code> <text>" are skipped, not delivered. */
+    nc_srv_send(&p, "hello\n\n999999 x\n12 short\n210 QUEUED\n");
+    CHECK(nc_poll(p.c, &m) == 1 && m.code == 210 && strcmp(m.text, "QUEUED") == 0);
+    CHECK(nc_quiet(p.c));
+
+    /* A line longer than TTT_MAX_LINE is skipped, and so is one too long to
+     * even buffer; the line after each still arrives. */
+    memset(big, 'b', 300);
+    memcpy(big, "230 ", 4);
+    big[300] = '\0';
+    nc_srv_send(&p, big);
+    nc_srv_send(&p, "\n210 QUEUED\n");
+    CHECK(nc_poll(p.c, &m) == 1 && m.code == 210);
+    memset(big, 'a', 2000);
+    big[2000] = '\0';
+    nc_srv_send(&p, big);
+    nc_srv_send(&p, "\n211 LEFT_QUEUE\n");
+    CHECK(nc_poll(p.c, &m) == 1 && m.code == 211 && strcmp(m.text, "LEFT_QUEUE") == 0);
+    CHECK(nc_quiet(p.c));
+
+    /* Sending: each line gets its '\n'; one that's too long is refused. */
+    CHECK(net_client_send(p.c, "MOVE 4") == 0);
+    CHECK(nc_srv_read(&p, buf, 7) == 7 && strcmp(buf, "MOVE 4\n") == 0);
+    CHECK(net_client_send(p.c, "READY") == 0 && net_client_send(p.c, "PING") == 0);
+    CHECK(nc_srv_read(&p, buf, 11) == 11 && strcmp(buf, "READY\nPING\n") == 0);
+    memset(big, 'x', 300);
+    big[300] = '\0';
+    CHECK(net_client_send(p.c, big) == -1);
+    CHECK(net_client_send(p.c, NULL) == -1);
+    nc_close(&p);
+
+    /* A line queued before the connection is known to be up still goes out. */
+    if (!nc_open(&p, "LOGIN bob")) {
+        CHECK(0);
+        nc_close(&p);
+        goto done;
+    }
+    CHECK(nc_srv_read(&p, buf, 10) == 10 && strcmp(buf, "LOGIN bob\n") == 0);
+    nc_close(&p);
+
+    /* The queue is bounded: when it's full, send says so instead of cutting a line. */
+    if (!nc_open(&p, NULL)) {
+        CHECK(0);
+        nc_close(&p);
+        goto done;
+    }
+    memset(big, 'x', 100);
+    big[100] = '\0';
+    for (i = 0; i < 50; i++)
+        if (net_client_send(p.c, big) != 0)
+            break;
+    CHECK(i > 0 && i < 50);
+    nc_close(&p);
+
+    /* A hard reset (SO_LINGER=0) must still deliver lines already buffered in
+     * inbuf before reporting -1. */
+    if (!nc_open(&p, NULL)) {
+        CHECK(0);
+        nc_close(&p);
+        goto done;
+    }
+    nc_srv_send(&p, "240 RESULT WIN LINE 1216 +16\n231 SET 1 0 0 0\n");
+    CHECK(nc_poll(p.c, &m) == 1 && m.code == 240);   /* pulls both lines into inbuf */
+    {
+        struct linger lg = { 1, 0 };
+        setsockopt(p.srv, SOL_SOCKET, SO_LINGER, (const char *)&lg, sizeof lg);
+        ttt_socket_close(p.srv);
+        p.srv = TTT_INVALID_SOCKET;
+    }
+    CHECK(nc_poll(p.c, &m) == 1 && m.code == 231 && strcmp(m.text, "SET 1 0 0 0") == 0);
+    CHECK(nc_poll(p.c, &m) == -1);
+    nc_close(&p);
+
+    /* The server hangs up: what it sent first is delivered, then one -1. Then
+     * connecting again works (that's what the client does after a drop). */
+    if (!nc_open(&p, NULL)) {
+        CHECK(0);
+        nc_close(&p);
+        goto done;
+    }
+    nc_srv_send(&p, "221 BYE\n");
+    ttt_socket_close(p.srv);
+    p.srv = TTT_INVALID_SOCKET;
+    CHECK(nc_poll(p.c, &m) == 1 && m.code == 221);
+    CHECK(nc_poll(p.c, &m) == -1);
+    CHECK(!net_client_is_connected(p.c));
+    CHECK(net_client_poll(p.c, &m) == 0);        /* reported once */
+    CHECK(net_client_send(p.c, "JOIN") == -1);
+
+    CHECK(net_client_connect(p.c, "localhost", p.port) == 0);
+    p.srv = nc_accept(p.listener);
+    if (p.srv == TTT_INVALID_SOCKET || !nc_wait_connected(p.c)) {
+        CHECK(0);
+        nc_close(&p);
+        goto done;
+    }
+    nc_srv_send(&p, "201 PONG\n");
+    CHECK(nc_poll(p.c, &m) == 1 && m.code == 201);
+    nc_close(&p);
+
+    /* Nobody listening: the connect fails (at once, or when polled), never hangs. */
+    {
+        net_client *c = net_client_create();
+        int port, r;
+        ttt_socket l = nc_listen(&port);
+
+        CHECK(c != NULL && l != TTT_INVALID_SOCKET);
+        if (l != TTT_INVALID_SOCKET)
+            ttt_socket_close(l);   /* the port is free again, and nobody answers on it */
+        if (c && l != TTT_INVALID_SOCKET) {
+            r = net_client_connect(c, "127.0.0.1", port);
+            if (r == 0)
+                CHECK(nc_poll(c, &m) == -1);
+            CHECK(!net_client_is_connected(c));
+        }
+        net_client_destroy(c);
+    }
+
+done:
+    ttt_net_shutdown();
+}
+
 int main(void)
 {
     test_constants();
@@ -906,6 +1237,7 @@ int main(void)
     test_players();
     test_local_server();
     test_local_server_draws();
+    test_net_client();
 
     if (failures) {
         fprintf(stderr, "%d check(s) failed\n", failures);

@@ -18,6 +18,10 @@ Texture2D board = LoadTexture("assets/sprites/board.png");
 
 **Size:** the window is 640×720. Draw at 1× for that size, or at 2× and scale down. Keep each file under a few MB.
 
+**Sounds:** run a new effect through `python tools/level_sfx.py <file> assets/sounds/sfx_<name>.ogg` (needs ffmpeg and numpy) so it starts right away and is as loud as the others. Its place in the mix is the table in `client/src/audio/sfx.c`.
+
+**Music:** the menu, queue and match tracks are the table at the top of `client/src/audio/music.c`. With several of a kind it picks one at random, never the same twice in a row.
+
 **Credits:** anything not made by us gets a line in `assets/CREDITS.md` (name, author, license, link).
 
 ## Board and marks (placeholders until these exist)

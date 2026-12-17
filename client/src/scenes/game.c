@@ -8,6 +8,7 @@
 #include "raylib.h"
 #include "rlgl.h"
 
+#include "audio/sfx.h"
 #include "board.h"
 #include "gfx/backdrop.h"
 #include "gfx/fx.h"
@@ -30,10 +31,12 @@ static const Rectangle PANEL = {100, 138, 440, 348};
 
 /* The first moment of a round: the board's up, nobody's clock runs yet. */
 #define GET_READY (TTT_GET_READY_MS / 1000.0f)
-#define LOW_TIME 2.0f /* the clock turns red under this many seconds */
-#define HEART_FROM 3.0f   /* your heartbeat starts under this many seconds on your clock */
+#define LOW_TIME 3.0f /* under this many seconds a clock turns red and shakes, and yours beats */
 #define HEART_SLOW 1.2f   /* beats a second as it starts... */
 #define HEART_FAST 3.2f   /* ...and as your clock hits zero */
+#define HEART_PITCH 0.4f  /* the beat itself gets this much quicker by then */
+#define HEART_DUB 0.215f  /* lub to dub in sfx_heartbeat.ogg, seconds */
+#define CLOCK_RED (Color){255, 58, 66, 255}
 
 /* ---- Helpers --------------------------------------------------------------------- */
 
@@ -110,29 +113,72 @@ static float time_left(const game_scene *g, char side)
     return left < 0.0f ? 0.0f : left;
 }
 
+/* A repeatable 0..1 for piece k of something. */
+static float h01(int k, int salt)
+{
+    unsigned h = (unsigned)k * 2654435761u ^ (unsigned)salt * 2246822519u;
+    h ^= h >> 15;
+    h *= 2246822519u;
+    h ^= h >> 13;
+    return (float)(h & 0xffffu) / 65535.0f;
+}
+
+/* How hard a side's clock is running out: 0 until it's low, 1 at zero. */
+static float clock_strain(const game_scene *g, char side)
+{
+    if (g->over || g->turn != side || g->time < GET_READY)
+        return 0.0f;
+    return clamp01(1.0f - time_left(g, side) / LOW_TIME);
+}
+
+/* A low clock's shake right now, in whole HUD pixels: a twitch now and then
+ * at first, up to 2 pixels every way by the end. salt: the bar and the
+ * digits each shake their own way. */
+static void clock_shake(const game_scene *g, char side, int salt, int *dx, int *dy)
+{
+    float u = clock_strain(g, side), amp = 0.7f + 1.5f * u;
+    int k = (int)(g->time * 30.0f);
+
+    *dx = *dy = 0;
+    if (u <= 0.0f)
+        return;
+    *dx = (int)roundf((h01(k, salt) * 2.0f - 1.0f) * amp);
+    *dy = (int)roundf((h01(k, salt + 1) * 2.0f - 1.0f) * amp * 0.7f);
+}
+
+/* How many beats your heart is into your own clock running low, or -1 when
+ * it isn't. It quickens from HEART_SLOW to HEART_FAST beats a second as the
+ * clock runs out (this is the integral of that rising rate, so it speeds up
+ * smoothly). Never for the foe's clock. */
+static float heart_beats(const game_scene *g)
+{
+    float left, e;
+
+    if (g->over || g->turn != g->you_side || g->time < GET_READY)
+        return -1.0f;
+    left = time_left(g, g->you_side);
+    if (left >= LOW_TIME || left <= 0.0f)
+        return -1.0f;
+    e = LOW_TIME - left;
+    return HEART_SLOW * e + (HEART_FAST - HEART_SLOW) * e * e / (2.0f * LOW_TIME);
+}
+
 /* Your heartbeat while your own clock runs low: 0 at rest, up to 1 on a
- * beat. A "lub" then a softer "dub", quickening from HEART_SLOW to
- * HEART_FAST beats a second as the clock runs out (the phase is the
- * integral of that rising rate, so it speeds up smoothly). urgency, if
- * given, goes 0 -> 1 over the same stretch. Never for the foe's clock. */
+ * beat. A soft "lub" then a hard "dub", in time with the sound. urgency, if
+ * given, goes 0 -> 1 as the clock runs out. */
 static float heartbeat(const game_scene *g, float *urgency)
 {
-    float left, e, u, phase, f, beat;
+    float phase = heart_beats(g), u = clock_strain(g, g->you_side), f, beat, dub;
 
     if (urgency)
         *urgency = 0.0f;
-    if (g->over || g->turn != g->you_side || g->time < GET_READY)
+    if (phase < 0.0f)
         return 0.0f;
-    left = time_left(g, g->you_side);
-    if (left >= HEART_FROM || left <= 0.0f)
-        return 0.0f;
-    e = HEART_FROM - left;
-    u = e / HEART_FROM;
-    phase = HEART_SLOW * e + (HEART_FAST - HEART_SLOW) * e * e / (2.0f * HEART_FROM);
     f = phase - floorf(phase);
-    beat = expf(-f * 22.0f);                               /* lub */
-    if (f > 0.2f)
-        beat += 0.65f * expf(-(f - 0.2f) * 22.0f);         /* dub */
+    dub = HEART_DUB / (1.0f + HEART_PITCH * u) * (HEART_SLOW + (HEART_FAST - HEART_SLOW) * u);   /* in beats */
+    beat = 0.65f * expf(-f * 22.0f);                       /* lub */
+    if (f > dub)
+        beat += expf(-(f - dub) * 22.0f);                  /* dub */
     if (urgency)
         *urgency = u;
     return clamp01(beat);
@@ -275,14 +321,38 @@ void game_on_message(game_scene *g, const net_message *msg)
     }
 }
 
+/* The sounds that go with the clock, from the moment before this frame to now. */
+static void clock_sounds(const game_scene *g, float before, float beats_before)
+{
+    const float COUNT[2] = {0.05f, 0.65f}; /* GET READY: tick, tick, GO! */
+    float beats = heart_beats(g);
+    int i;
+
+    for (i = 0; i < 2; i++)
+        if (before < COUNT[i] && g->time >= COUNT[i])
+            sfx_play(SFX_TICK);
+    if (before < GET_READY && g->time >= GET_READY)
+        sfx_play(SFX_GO);
+    if (beats >= 0.0f && (beats_before < 0.0f || floorf(beats) > floorf(beats_before))) /* on each heartbeat */
+        sfx_play_at(SFX_HEARTBEAT, 0.8f + 0.4f * clock_strain(g, g->you_side),
+                    1.0f + HEART_PITCH * clock_strain(g, g->you_side));
+    if (g->over && strcmp(g->reason, "TIMEOUT") == 0 && before < g->over_time + SHATTER_AT &&
+        g->time >= g->over_time + SHATTER_AT)
+        sfx_play(SFX_CLOCK_SMASH);
+}
+
 game_action game_update(game_scene *g, float dt, int *cell)
 {
     Vector2 mouse = GetMousePosition();
     int hand = 0, i;
     game_action act = GAME_NONE;
+    float before = g->time, beats_before = heart_beats(g), panel_before = since_panel(g);
 
     g->time += dt;
     strikes_update(dt);
+    clock_sounds(g, before, beats_before);
+    if (g->over && !g->hide_panel && panel_before < 0.0f && since_panel(g) >= 0.0f) /* the panel says who won */
+        sfx_play(g->winner == 0 ? SFX_DRAW : g->winner == g->you_side ? SFX_WIN : SFX_LOSE);
 
     if (can_move(g)) {
         for (i = 0; i < 9; i++) {
@@ -298,13 +368,13 @@ game_action game_update(game_scene *g, float dt, int *cell)
     } else if (g->over && since_panel(g) >= 0.0f && g->chose != GAME_LEAVE) {
         if (!g->set_over && !g->chose) {
             hand |= CheckCollisionPointRec(mouse, rematch_button());
-            if (ui_clicked(rematch_button())) {
+            if (ui_pressed(rematch_button())) {
                 g->chose = GAME_REMATCH;
                 act = GAME_REMATCH;
             }
         }
         hand |= CheckCollisionPointRec(mouse, leave_button(g));
-        if (act == GAME_NONE && ui_clicked(leave_button(g))) {
+        if (act == GAME_NONE && ui_pressed(leave_button(g))) {
             g->chose = GAME_LEAVE;
             act = GAME_LEAVE;
         }
@@ -563,9 +633,12 @@ static void hud_art(const game_scene *g, Rectangle r, int dir, char side, int wo
         px_rect(bx, by, bw, 5, WHITE);
     } else {
         int bx = hx(h, 3, HW - 12), bw = HW - 12, by = h.y + 38, bh = 5;
-        int segs = 10, inner = bw - 2;
-        Color fill = blink ? UI_CORAL : (active || low ? col : fx_alpha(col, 0.55f));
-        Color fill_lit = blink ? fx_mix(UI_CORAL, WHITE, 0.5f) : (active ? light : fx_alpha(light, 0.5f));
+        int segs = 10, inner = bw - 2, sx, sy;
+        clock_shake(g, side, 20, &sx, &sy);
+        bx += sx;
+        by += sy;
+        Color fill = blink ? CLOCK_RED : (active || low ? col : fx_alpha(col, 0.55f));
+        Color fill_lit = blink ? fx_mix(CLOCK_RED, WHITE, 0.5f) : (active ? light : fx_alpha(light, 0.5f));
         px_rect(bx - 1, by + 1, bw, bh, UI_INK);
         px_rect(bx, by, bw, bh, (Color){10, 6, 18, 255});
         for (i = 0; i < segs; i++) {
@@ -596,16 +669,6 @@ static void hud_art(const game_scene *g, Rectangle r, int dir, char side, int wo
             }
         }
     }
-}
-
-/* A repeatable 0..1 for piece k of something. */
-static float h01(int k, int salt)
-{
-    unsigned h = (unsigned)k * 2654435761u ^ (unsigned)salt * 2246822519u;
-    h ^= h >> 15;
-    h *= 2246822519u;
-    h ^= h >> 13;
-    return (float)(h & 0xffffu) / 65535.0f;
 }
 
 /* The clock bar of whoever ran out of time, in pieces: chunks of its frame
@@ -707,12 +770,13 @@ static void hud_text(const game_scene *g, Rectangle r, int dir, const char *tag,
     int active = !g->over && g->turn == side && g->time >= GET_READY;
     int flagged = g->over && strcmp(g->reason, "TIMEOUT") == 0 && g->winner == other(side);
     float left = time_left(g, side);
-    int low = left < LOW_TIME && (active || flagged);
-    int blink = low && (fmodf(g->time, 0.5f) < 0.25f || flagged);
-    Color tcol = blink ? UI_CORAL : (active ? WHITE : (Color){170, 160, 200, 255});
     float beat = side == g->you_side ? heartbeat(g, NULL) : 0.0f;
-    if (beat > 0.0f)   /* your clock beats with your heart: coral, flashing white on each beat */
-        tcol = ColorLerp(UI_CORAL, WHITE, beat);
+    /* Running low it goes red over the first second; yours lights up on each heartbeat. */
+    Color tcol = flagged ? CLOCK_RED : ColorLerp(active ? WHITE : (Color){170, 160, 200, 255}, CLOCK_RED,
+                                                 clamp01(clock_strain(g, side) * LOW_TIME));
+    int sx, sy;
+    tcol = ColorLerp(tcol, WHITE, 0.45f * beat);
+    clock_shake(g, side, 30, &sx, &sy);
     float px0 = (float)hx(h, 23, HW - 26), pcx = cvx(px0 + (float)(HW - 26 - 3) / 2.0f);
     char nick[sizeof p->nick + 2];
     size_t n;
@@ -734,7 +798,7 @@ static void hud_text(const game_scene *g, Rectangle r, int dir, const char *tag,
     }
     ui_shadow_text(nick, pcx, cvy((float)h.y + 8.0f), 15.0f, WHITE, 1.0f);   /* rows 8-12 of the plate */
     hud_record(p, pcx, cvy((float)h.y + 17.0f));
-    ui_shadow_text(TextFormat("%.2f", left), cvx((float)hx(h, 3, HW - 12) + (HW - 12) / 2.0f), cvy((float)h.y + 25.0f),
+    ui_shadow_text(TextFormat("%.2f", left), cvx((float)(hx(h, 3, HW - 12) + sx) + (HW - 12) / 2.0f), cvy((float)(h.y + sy) + 25.0f),
                    30.0f, tcol, 1.0f);
 }
 
