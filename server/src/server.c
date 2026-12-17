@@ -41,7 +41,8 @@ typedef struct {
     int            closing;                 /* drop it at the end of this pass */
     int            foe;                     /* opponent's id once MATCHED, else -1 */
     char           side;                    /* 'X' or 'O' this round */
-    int            ready;                   /* sent READY in the ready check */
+    int            ready;                   /* sent READY in the ready check, or
+                                               REMATCH after a round */
 } client;
 
 static client clients[TTT_MAX_CLIENTS];
@@ -172,9 +173,9 @@ static void remove_client(int id)
     }
 
     case TTT_STATE_ROUND_OVER: {
-        /* The match is still open (REMATCH/LEAVE arrive in the next step);
-         * closing the connection ends it for the foe too, so the slot is
-         * freed and the foe isn't left waiting on someone gone. */
+        /* The match is still open (both may yet REMATCH or LEAVE); closing
+         * the connection ends it like a LEAVE, so the slot is freed and the
+         * foe (even one who already sent REMATCH) goes back into the queue. */
         match *m = match_of(id);
         int foe = c->foe;
         if (m)
@@ -183,6 +184,7 @@ static void remove_client(int id)
             clients[foe].state == TTT_STATE_ROUND_OVER) {
             clients[foe].state = TTT_STATE_WAITING;
             clients[foe].foe = -1;
+            clients[foe].ready = 0;   /* a REMATCH it sent no longer counts */
             matchmaker_enqueue(foe, stats_of(clients[foe].nick).rating, now);
             send_line(foe, "%d QUEUED", (int)TTT_OK_QUEUED);
         }
@@ -310,6 +312,40 @@ static void start_round(match *m, long long now)
         send_board(pair[k], m, now);
 }
 
+/* m's sides are picked (match_init or match_next_round): both players are
+ * MATCHED and get 220 MATCH for round m->round_no. The ready check
+ * (m->deadline) starts now. */
+static void begin_ready_check(match *m)
+{
+    int pair[2], k;
+
+    pair[0] = m->a;
+    pair[1] = m->b;
+    for (k = 0; k < 2; k++) {
+        int me = pair[k], foe = pair[1 - k];
+        clients[me].state = TTT_STATE_MATCHED;
+        clients[me].foe = foe;
+        clients[me].side = me == m->x_conn ? 'X' : 'O';
+        clients[me].ready = 0;
+    }
+    for (k = 0; k < 2; k++) {
+        int me = pair[k], foe = pair[1 - k];
+        send_line(me, "%d MATCH %c %s %d %d %d", (int)TTT_EV_MATCH, clients[me].side,
+                  clients[foe].nick, stats_of(clients[foe].nick).rating, TTT_CLOCK_MS, m->round_no);
+    }
+}
+
+/* Both sent REMATCH: the next round of the same match, with a new coin flip
+ * for X and O, then 220 MATCH <round+1> and the ready check again. The match
+ * score carries over. */
+static void start_rematch(match *m, long long now)
+{
+    match_next_round(m, (rand() & 1) ? m->a : m->b, now);
+    begin_ready_check(m);
+    server_log("rematch, round %d: %s (%c) vs %s (%c)", m->round_no, clients[m->a].nick,
+               clients[m->a].side, clients[m->b].nick, clients[m->b].side);
+}
+
 /* The ready check ran out: nobody loses rating and the round never starts.
  * A player who sent READY gets 210 QUEUED at the front of the queue; one who
  * didn't is back in the lobby with 211 LEFT_QUEUE. */
@@ -383,9 +419,10 @@ static void leave_match(int id, long long now)
 
 /* The rematch window (TTT_ROUND_END_MS + TTT_REMATCH_MS after the RESULT)
  * ran out with both players still ROUND_OVER. When the match is over
- * (231 SET ... 1), both go back into the queue. Otherwise REMATCH isn't
- * implemented yet, so nobody asked for another round and both go back to
- * the lobby with 211 LEFT_QUEUE. */
+ * (231 SET ... 1), both go back into the queue. Otherwise at most one sent
+ * REMATCH (both would have started the next round): that player goes back
+ * into the queue with 210 QUEUED, and one who chose nothing goes back to the
+ * lobby with 211 LEFT_QUEUE. */
 static void rematch_timeout(match *m, long long now)
 {
     int pair[2], k;
@@ -405,14 +442,23 @@ static void rematch_timeout(match *m, long long now)
         client *c = &clients[pair[k]];
         if (c->sock == TTT_INVALID_SOCKET || c->closing)
             continue;
-        c->state = TTT_STATE_LOBBY;
         c->foe = -1;
-        c->ready = 0;
+        if (c->ready) {
+            c->state = TTT_STATE_WAITING;
+            matchmaker_enqueue(pair[k], stats_of(c->nick).rating, now);
+        } else {
+            c->state = TTT_STATE_LOBBY;
+        }
     }
     for (k = 0; k < 2; k++) {
         client *c = &clients[pair[k]];
-        if (c->sock != TTT_INVALID_SOCKET && !c->closing)
+        if (c->sock == TTT_INVALID_SOCKET || c->closing)
+            continue;
+        if (c->ready)
+            send_line(pair[k], "%d QUEUED", (int)TTT_OK_QUEUED);
+        else
             send_line(pair[k], "%d LEFT_QUEUE", (int)TTT_OK_LEFT_QUEUE);
+        c->ready = 0;
     }
 }
 
@@ -638,8 +684,34 @@ static void cmd_move(int id, const char *arg)
     }
 }
 
-/* REMATCH / LEAVE in ROUND_OVER: the next step. */
-static void cmd_rematch(int id) { send_error(id, TTT_ERR_SERVER, "SERVER_ERROR not implemented yet"); }
+/* REMATCH: the sender gets nothing back; the foe gets 223 OPP_REMATCH. Once
+ * both have sent it, the next round starts (220 MATCH <round+1>, then the
+ * ready check). Once the match is over (231 SET ... 1) only LEAVE remains,
+ * so REMATCH gets 403. A second REMATCH is ignored. */
+static void cmd_rematch(int id)
+{
+    client *c = &clients[id];
+    client *f;
+    match *m = match_of(id);
+
+    if (!m || ttt_set_over(&m->set)) {
+        send_error(id, TTT_ERR_WRONG_STATE, "WRONG_STATE");
+        return;
+    }
+    if (c->ready)
+        return;   /* already asked: only the foe's REMATCH can start the round */
+    if (c->foe < 0 || clients[c->foe].sock == TTT_INVALID_SOCKET || clients[c->foe].closing ||
+        clients[c->foe].state != TTT_STATE_ROUND_OVER)
+        return;   /* foe is leaving: remove_client re-queues us at the end of this pass */
+
+    f = &clients[c->foe];
+    c->ready = 1;
+    send_line(c->foe, "%d OPP_REMATCH", (int)TTT_EV_OPP_REMATCH);
+    if (!f->ready || f->closing)
+        return;   /* wait for the foe to send REMATCH too */
+
+    start_rematch(m, ttt_now_ms());
+}
 
 /* STATS [nick]: Someone logged in who has no games recorded yet gets fresh numbers; 
  * a nick that's neither saved nor online (or an invalid one) gets 410, 
@@ -837,20 +909,7 @@ static void on_pair(int a, int b, void *user)
         return;
     }
     match_init(m, a, b, x, now);
-    pair[0] = a;
-    pair[1] = b;
-    for (k = 0; k < 2; k++) {
-        int me = pair[k], foe = pair[1 - k];
-        clients[me].state = TTT_STATE_MATCHED;
-        clients[me].foe = foe;
-        clients[me].side = me == x ? 'X' : 'O';
-        clients[me].ready = 0;
-    }
-    for (k = 0; k < 2; k++) {
-        int me = pair[k], foe = pair[1 - k];
-        send_line(me, "%d MATCH %c %s %d %d %d", (int)TTT_EV_MATCH, clients[me].side,
-                  clients[foe].nick, stats_of(clients[foe].nick).rating, TTT_CLOCK_MS, m->round_no);
-    }
+    begin_ready_check(m);
     server_log("paired %s (%c) with %s (%c)", clients[a].nick, clients[a].side,
                clients[b].nick, clients[b].side);
 }

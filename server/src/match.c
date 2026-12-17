@@ -7,10 +7,16 @@ void match_init(match *m, int a, int b, int x_conn, long long now_ms)
     m->active = 1;
     m->a = a;
     m->b = b;
-    m->x_conn = x_conn;
-    m->o_conn = x_conn == a ? b : a;
-    m->round_no = 1;
+    m->round_no = 0;
     ttt_set_init(&m->set);
+    match_next_round(m, x_conn, now_ms);   /* round 1 */
+}
+
+void match_next_round(match *m, int x_conn, long long now_ms)
+{
+    m->x_conn = x_conn;
+    m->o_conn = x_conn == m->a ? m->b : m->a;
+    m->round_no++;
     m->deadline = now_ms + TTT_READY_MS;
 }
 

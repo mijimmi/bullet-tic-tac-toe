@@ -26,6 +26,11 @@ typedef struct {
  * ending TTT_READY_MS from now_ms. */
 void match_init(match *m, int a, int b, int x_conn, long long now_ms);
 
+/* Both chose REMATCH: the next round (round_no + 1) with x_conn playing X
+ * (a new coin flip). The match score is kept; the ready check ends
+ * TTT_READY_MS from now_ms. */
+void match_next_round(match *m, int x_conn, long long now_ms);
+
 /* Fresh board and clocks for this round. X's clock only starts running at
  * start_ms: pass now + TTT_GET_READY_MS so nobody loses time while the
  * board appears. */

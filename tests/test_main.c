@@ -268,6 +268,17 @@ static void test_match(void)
     CHECK(ttt_round_move(r, TTT_X, 2, 5500) == TTT_MOVE_OK);
     CHECK(match_winner_conn(&m) == 7 && match_result_for_a(&m) == -1);
 
+    /* Both chose REMATCH: round 2 with a new coin flip (conn 3 plays X now),
+     * the match score carried over, and a fresh ready-check deadline. */
+    ttt_set_record(&m.set, match_result_for_a(&m));
+    match_next_round(&m, 3, 9000);
+    CHECK(m.active && m.a == 3 && m.b == 7 && m.x_conn == 3 && m.o_conn == 7);
+    CHECK(m.round_no == 2 && m.deadline == 9000 + TTT_READY_MS);
+    CHECK(m.set.wins_a == 0 && m.set.wins_b == 1 && m.set.draws == 0);
+    CHECK(match_mark_of(&m, 3) == TTT_X && match_mark_of(&m, 7) == TTT_O);
+    match_next_round(&m, 7, 20000);   /* the same side can come up again */
+    CHECK(m.round_no == 3 && m.x_conn == 7 && m.o_conn == 3);
+
     /* A draw is nobody's round: the set score stays level. */
     match_init(&m, 1, 2, 1, 0);
     match_start_round(&m, 0);
