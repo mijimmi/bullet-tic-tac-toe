@@ -1,10 +1,12 @@
 # The local referee (client/src/net/local_server.c) is plain C with no
 # raylib, so it's built into the tests too: they play whole matches with it.
 # The server's matchmaker and stats store are pure logic (no sockets), so
-# they're tested here too.
+# they're tested here too. net_client.c is socket code with no raylib: its
+# tests talk to it over the loopback interface.
 add_executable(ttt_tests
     test_main.c
     ${PROJECT_SOURCE_DIR}/client/src/net/local_server.c
+    ${PROJECT_SOURCE_DIR}/client/src/net/net_client.c
     ${PROJECT_SOURCE_DIR}/server/src/matchmaker.c
     ${PROJECT_SOURCE_DIR}/server/src/players.c
 )
