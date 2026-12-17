@@ -2,8 +2,8 @@
 
 A networked tic-tac-toe game in C. The server matchmakes and referees, and the clients use a raylib GUI. Rounds are fast (5 seconds on each player's clock), and a match against the same opponent runs up to 5 rounds, first to 3 wins, with a rematch choice after each round.
 
-> **Status:** the game rules, bullet clock, match/rematch rules, rating maths, the protocol and the whole game screen are done and tested. You can play it today with `ttt_client --local` (no server needed). **Not written yet:** the server (`server/`) and the client's network code (`client/src/net/net_client.c`), which are still TODO stubs.
-> Start with [docs/TEAM.md](docs/TEAM.md) to find your part, and [Handover for the server and networking team](#handover-for-the-server-and-networking-team) below.
+> **Status:** the server, the client and the network code between them are all written. To play over a LAN, run `ttt_server` on one computer and `ttt_client` on each player's computer, all on the same network (see [Building](#building)). To try the game alone, run `ttt_client --local` (no server needed).
+> [docs/TEAM.md](docs/TEAM.md) lists who does what.
 
 ## How it works
 
