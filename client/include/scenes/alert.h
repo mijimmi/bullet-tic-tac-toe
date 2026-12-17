@@ -4,6 +4,7 @@
  *
  *   ALERT_YOU_DROPPED   the connection to the server dropped (mid-round
  *                       that round counts as a forfeit); BACK TO TITLE
+ *   ALERT_NO_SERVER     couldn't find or reach a server; BACK TO TITLE
  *   ALERT_FOE_DROPPED   the foe disconnected mid-round: you win it by
  *                       FORFEIT and the match ends
  *   ALERT_FOE_LEFT      the foe left during the rematch choice (FIND NEW FOE
@@ -23,6 +24,7 @@
 typedef enum {
     ALERT_NONE = 0,
     ALERT_YOU_DROPPED,
+    ALERT_NO_SERVER,
     ALERT_FOE_DROPPED,
     ALERT_FOE_LEFT,
     ALERT_FOE_DECLINED,

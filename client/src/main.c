@@ -127,24 +127,29 @@ static void send_line(net_client *net, local_server *local, const char *line)
 /* How long finding the server by broadcast may take before we give up. */
 #define DISCOVER_TIMEOUT_MS 5000
 
-/* Starts a connection: to host:port when --server gave one, else to whatever
- * answers the discovery broadcast. Discovery blocks the window for up to
- * DISCOVER_TIMEOUT_MS, so this is only called when Play is pressed. Returns 0
- * if the connect started (net_client_poll reports it failing later). */
-static int connect_to_server(net_client *net, const char *host, int port)
+/* Queues LOGIN (if not already logged in) and JOIN, then starts the Play
+ * transition animation over the title. */
+static void begin_play(net_client *net, local_server *local, player_profile *profile,
+                       const char *nick, const char *logged_in_as, const char *autoplay,
+                       int *playing_out)
 {
-    char found[64];
-    int found_port;
-
-    if (!net)
-        return -1;
-    if (!host[0]) {
-        if (net_client_discover(found, sizeof found, &found_port, DISCOVER_TIMEOUT_MS) != 0)
-            return -1;
-        host = found;
-        port = found_port;
+    if (!logged_in_as[0]) {
+        profile_reset(profile, nick);
+        send_line(net, local, TextFormat("LOGIN %s", nick));
     }
-    return net_client_connect(net, host, port);
+    send_line(net, local, "JOIN");
+    if (autoplay && !local && !profile->known && !(net && net_client_is_connected(net))) {
+        /* No server to ask: pretend it said hello, to see the stats. */
+        net_message fake = { TTT_OK_WELCOME, "" };
+        snprintf(fake.text, sizeof fake.text, "WELCOME %s 1000 12 5 1 3 4", profile->nick);
+        profile_apply(profile, &fake);
+    }
+    /* Half the show each time: the X or the O, at random. */
+    if (autoplay)
+        intro_start(autoplay[0] == 'o' ? INTRO_O : INTRO_X);
+    else
+        intro_start(GetRandomValue(0, 1) ? INTRO_X : INTRO_O);
+    *playing_out = 1;
 }
 
 int main(int argc, char **argv)
@@ -174,9 +179,11 @@ int main(int argc, char **argv)
     alert_scene alert;            /* "disconnected" / "left", over the scene */
     net_message held;             /* a MATCH that came while the alert was just up */
     int has_held = 0;
-    char server_host[64] = "";   /* --server HOST:PORT; empty = find it by broadcast */
+    char server_host[64] = "";   /* --server IPV4[:PORT]; empty = find it by broadcast */
     int  server_port = TTT_DEFAULT_TCP_PORT;
-    int  net_started = 0;        /* connect_to_server() ran for this net_client */
+    int  net_started = 0;        /* net_client_connect() ran for this net_client */
+    int  ever_connected = 0;     /* TCP connect finished at least once on this net_client */
+    int  discovering = 0;        /* non-blocking UDP discovery is in progress */
     local_foe foe_mode = LOCAL_FOE_INSTANT;
 
     if (snap_env) {
@@ -200,19 +207,35 @@ int main(int argc, char **argv)
                 printf("%s sprites to %s\n", ok ? "wrote" : "couldn't write", argv[i + 1]);
                 return ok ? 0 : 1;
             }
-            if (strcmp(argv[i], "--server") == 0 && i + 1 < argc) {
-                const char *arg = argv[++i];
-                const char *colon = strrchr(arg, ':');
-                size_t hl = colon ? (size_t)(colon - arg) : strlen(arg);
-                int p = colon ? atoi(colon + 1) : TTT_DEFAULT_TCP_PORT;
+            if (strcmp(argv[i], "--server") == 0) {
+                const char *arg, *colon;
+                size_t hl;
+                long p = TTT_DEFAULT_TCP_PORT;
 
+                if (i + 1 >= argc) {
+                    fprintf(stderr, "usage: ttt_client [--server IPV4[:PORT]]\n");
+                    return 1;
+                }
+                arg = argv[++i];
+                colon = strrchr(arg, ':');
+                hl = colon ? (size_t)(colon - arg) : strlen(arg);
+                if (colon) {
+                    char *end = NULL;
+                    p = strtol(colon + 1, &end, 10);
+                    if (end == colon + 1 || *end != '\0')
+                        p = 0;
+                }
                 if (hl == 0 || hl >= sizeof server_host || p < 1 || p > 65535) {
-                    fprintf(stderr, "usage: ttt_client [--server HOST:PORT]\n");
+                    fprintf(stderr, "usage: ttt_client [--server IPV4[:PORT]]\n");
                     return 1;
                 }
                 memcpy(server_host, arg, hl);
                 server_host[hl] = '\0';
-                server_port = p;
+                if (!net_client_host_is_valid(server_host)) {
+                    fprintf(stderr, "usage: ttt_client [--server IPV4[:PORT]]\n");
+                    return 1;
+                }
+                server_port = (int)p;
             }
         }
     }
@@ -307,6 +330,8 @@ int main(int argc, char **argv)
                         break;
                 } else {
                     int got = net ? net_client_poll(net, &msg) : 0;
+                    if (net && net_client_is_connected(net))
+                        ever_connected = 1;
                     if (got == -1)
                         dropped = 1;
                     if (got != 1)
@@ -315,6 +340,28 @@ int main(int argc, char **argv)
                 profile_apply(&profile, &msg);   /* WELCOME, STATS, RESULT carry our numbers */
 
                 switch (msg.code) {
+                case TTT_OK_WELCOME:
+                    snprintf(logged_in_as, sizeof logged_in_as, "%s", profile.nick);
+                    break;
+                case TTT_ERR_NICK_TAKEN:
+                case TTT_ERR_BAD_NICK:
+                    logged_in_as[0] = '\0';
+                    playing_out = 0;
+                    has_held = 0;
+                    current = SCENE_LOGIN;
+                    title.message = msg.code == TTT_ERR_NICK_TAKEN ? "THAT NAME IS ALREADY TAKEN"
+                                                                   : "INVALID NICKNAME";
+                    title.message_time = 3.0f;
+                    title.shake = 0.35f;
+                    break;
+                case TTT_ERR_NOT_LOGGED_IN:
+                    logged_in_as[0] = '\0';
+                    if (current == SCENE_QUEUE || (current == SCENE_LOGIN && playing_out)) {
+                        playing_out = 0;
+                        has_held = 0;
+                        current = SCENE_LOGIN;
+                    }
+                    break;
                 case TTT_EV_MATCH:
                     /* A foe was already waiting, so the pairing came under the
                      * Play animation, before the queue screen is up: keep it
@@ -324,15 +371,30 @@ int main(int argc, char **argv)
                         has_held = 1;
                         break;
                     }
+                    /* LEAVE from the queue crossed a 220 MATCH in flight: the
+                     * server thinks we're MATCHED while we're back on the title.
+                     * Drop and recreate the socket so the foe is re-queued and
+                     * our next Play starts cleanly. */
+                    if (current == SCENE_LOGIN && !playing_out && !local) {
+                        net_client_destroy(net);
+                        net = net_client_create();
+                        net_started = 0;
+                        ever_connected = 0;
+                        logged_in_as[0] = '\0';
+                        has_held = 0;
+                        break;
+                    }
                     /* Just after a foe left: let the alert be read first. */
-                    if (alert.kind != ALERT_NONE && alert.kind != ALERT_YOU_DROPPED && alert.time < 2.0f) {
+                    if (alert.kind != ALERT_NONE && alert.kind != ALERT_YOU_DROPPED &&
+                        alert.kind != ALERT_NO_SERVER && alert.time < 2.0f) {
                         held = msg;
                         has_held = 1;
                         break;
                     }
                     /* From the queue: a new match. From the board: a rematch (ROUND N). */
                     if ((current == SCENE_QUEUE || current == SCENE_GAME ||
-                         (alert.kind != ALERT_NONE && alert.kind != ALERT_YOU_DROPPED)) &&
+                         (alert.kind != ALERT_NONE && alert.kind != ALERT_YOU_DROPPED &&
+                          alert.kind != ALERT_NO_SERVER)) &&
                         match_found_start(&mf, msg.text)) {
                         alert.kind = ALERT_NONE;
                         if (strcmp(foe.nick, mf.foe_nick) != 0)
@@ -375,6 +437,7 @@ int main(int argc, char **argv)
                         game_on_message(&game, &msg);
                     break;
                 case TTT_OK_QUEUED:
+                    has_held = 0;
                     /* The foe didn't ready up, the match ended, or someone left
                      * it: back in line. If it was the foe's doing, say so. */
                     if (alert.kind != ALERT_NONE)
@@ -407,6 +470,7 @@ int main(int argc, char **argv)
                     }
                     break;
                 case TTT_OK_LEFT_QUEUE:
+                    has_held = 0;
                     /* We didn't ready up, or didn't pick REMATCH, in time. */
                     if (current == SCENE_MATCH || current == SCENE_GAME) {
                         current = SCENE_LOGIN;
@@ -419,16 +483,19 @@ int main(int argc, char **argv)
                 }
             }
 
-            /* We lost the server. Out there it counts as leaving (a forfeit
-             * mid-round); here, say so and start over from the title. */
+            /* We lost the server (or never managed to connect). Out there it
+             * counts as leaving (a forfeit mid-round); here, say so and start
+             * over from the title. */
             if (dropped) {
                 /* playing_out: Play was pressed and the connect failed under the intro. */
                 if (current == SCENE_QUEUE || current == SCENE_MATCH || current == SCENE_GAME ||
                     (current == SCENE_LOGIN && playing_out)) {
-                    alert_open(&alert, ALERT_YOU_DROPPED, NULL);
+                    alert_open(&alert, (local || ever_connected) ? ALERT_YOU_DROPPED : ALERT_NO_SERVER,
+                               NULL);
                     alert.mid_round = current == SCENE_GAME && !game.over;
                 }
                 playing_out = 0;
+                discovering = 0;
                 if (local) {   /* a fresh referee, like a fresh connection */
                     local_server_destroy(local);
                     local = local_server_create((unsigned)time(NULL));
@@ -437,6 +504,7 @@ int main(int argc, char **argv)
                     net_client_destroy(net);
                     net = net_client_create();
                     net_started = 0;   /* the next Play connects again */
+                    ever_connected = 0;
                 }
                 logged_in_as[0] = '\0';
                 has_held = 0;
@@ -452,11 +520,12 @@ int main(int argc, char **argv)
                 scene_time = 0.0f;
                 whiteout = 0.6f;
             } else if (act == ALERT_TITLE) {
-                if (alert.kind != ALERT_YOU_DROPPED)
+                if (alert.kind != ALERT_YOU_DROPPED && alert.kind != ALERT_NO_SERVER)
                     send_line(net, local, "LEAVE");   /* out of the queue */
                 alert.kind = ALERT_NONE;
                 has_held = 0;
                 playing_out = 0;
+                discovering = 0;
                 current = SCENE_LOGIN;
                 whiteout = 0.6f;
             }
@@ -469,7 +538,36 @@ int main(int argc, char **argv)
             }
             break;
         case SCENE_LOGIN:
-            if (playing_out) {
+            if (discovering) {
+                char found[64];
+                int found_port = 0, r;
+
+                title_animate(&title, dt);
+                title.message = "SEARCHING FOR SERVER...";
+                title.message_time = 0.5f;
+                if (IsKeyPressed(KEY_ESCAPE)) {
+                    net_client_discover_cancel(net);
+                    discovering = 0;
+                    title.message_time = 0.0f;
+                    break;
+                }
+                r = net_client_discover_poll(net, found, sizeof found, &found_port);
+                if (r < 0) {
+                    discovering = 0;
+                    title.message_time = 0.0f;
+                    alert_open(&alert, ALERT_NO_SERVER, NULL);
+                } else if (r > 0) {
+                    discovering = 0;
+                    title.message_time = 0.0f;
+                    if (net_client_connect(net, found, found_port) != 0) {
+                        alert_open(&alert, ALERT_NO_SERVER, NULL);
+                    } else {
+                        net_started = 1;
+                        ever_connected = net_client_is_connected(net);
+                        begin_play(net, local, &profile, title.nick, logged_in_as, autoplay, &playing_out);
+                    }
+                }
+            } else if (playing_out) {
                 /* The title keeps animating under the slash + smash. */
                 title_animate(&title, dt);
                 if (intro_update(dt)) {
@@ -493,38 +591,33 @@ int main(int argc, char **argv)
                         net_client_destroy(net);
                         net = net_client_create();
                         net_started = 0;
+                        ever_connected = 0;
                     }
                     logged_in_as[0] = '\0';
                 }
-                /* First Play, or after a drop / name change: find the server and
-                 * connect. LOGIN and JOIN are queued and go out once it's up. */
-                if (!local && !net_started) {
-                    net_started = 1;
-                    if (connect_to_server(net, server_host, server_port) != 0 && !autoplay) {
-                        net_started = 0;   /* try again on the next Play */
-                        alert_open(&alert, ALERT_YOU_DROPPED, NULL);
-                        alert.mid_round = 0;
-                        break;             /* stay on the title */
+                /* First Play, or after a drop / name change: connect to --server
+                 * or start non-blocking discovery. Autoplay without --server
+                 * runs its offline demo without touching the network. */
+                if (!local && !net_started && !(autoplay && !server_host[0])) {
+                    if (server_host[0]) {
+                        if (net_client_connect(net, server_host, server_port) != 0) {
+                            alert_open(&alert, ALERT_NO_SERVER, NULL);
+                            break;
+                        }
+                        net_started = 1;
+                        ever_connected = net_client_is_connected(net);
+                    } else {
+                        if (net_client_discover_start(net, DISCOVER_TIMEOUT_MS) != 0) {
+                            alert_open(&alert, ALERT_NO_SERVER, NULL);
+                            break;
+                        }
+                        discovering = 1;
+                        title.message = "SEARCHING FOR SERVER...";
+                        title.message_time = 0.5f;
+                        break;
                     }
                 }
-                if (!logged_in_as[0]) {
-                    profile_reset(&profile, title.nick);
-                    send_line(net, local, TextFormat("LOGIN %s", title.nick));
-                    strcpy(logged_in_as, title.nick);
-                }
-                send_line(net, local, "JOIN");
-                if (autoplay && !local && !profile.known && !(net && net_client_is_connected(net))) {
-                    /* No server to ask: pretend it said hello, to see the stats. */
-                    net_message fake = { TTT_OK_WELCOME, "" };
-                    snprintf(fake.text, sizeof fake.text, "WELCOME %s 1000 12 5 1 3 4", profile.nick);
-                    profile_apply(&profile, &fake);
-                }
-                /* Half the show each time: the X or the O, at random. */
-                if (autoplay)
-                    intro_start(autoplay[0] == 'o' ? INTRO_O : INTRO_X);
-                else
-                    intro_start(GetRandomValue(0, 1) ? INTRO_X : INTRO_O);
-                playing_out = 1;
+                begin_play(net, local, &profile, title.nick, logged_in_as, autoplay, &playing_out);
             }
             break;
         case SCENE_QUEUE:
