@@ -21,7 +21,7 @@ A networked tic-tac-toe game in C. The server matchmakes and referees, and the c
 - **Matchmaking:** players with close ratings are paired first. The allowed rating gap grows the longer someone waits.
 - **Referee:** the server validates every move and runs both chess-style clocks. If your clock runs out you lose; if you disconnect you forfeit.
 - **Matches:** up to 5 rounds against the same opponent, first to 3 wins. After every round both players choose REMATCH or FIND NEW FOE (10 s). Sides are decided by a coin flip each round.
-- **Stats:** Elo rating (start 1200, K=32) plus wins, losses and draws, updated after every round. Kept in memory only, so they reset when the server restarts.
+- **Stats:** Elo rating (start 1200, K=32) plus wins, losses, draws and win streaks, updated after every round. The server saves them to `stats.txt` after every round and loads them at startup, so they survive a restart.
 
 Details: [docs/PROTOCOL.md](docs/PROTOCOL.md) (wire format) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (modules, loops, rating).
 
@@ -120,7 +120,7 @@ Things the server has to get right:
 - **Server's clock is the truth.** Send both clocks in every `230 BOARD`; the client only counts down for show. Use `ttt_round_ms_until_timeout` so an idle player still loses on time.
 - **Each round has its own state.** After `240 RESULT` and `231 SET`, wait for `REMATCH` / `LEAVE` from both players. There is no automatic re-queue. See "Rounds and rematches" in the protocol doc for what happens on each timeout.
 - **Disconnects.** A player who drops mid-round forfeits the round, and the match ends. The opponent gets `240 RESULT WIN FORFEIT`, `231 SET`, then `210 QUEUED` (see PROTOCOL.md, "Rounds and rematches").
-- **Stats live in memory.** Rating and W-L-D are kept per nickname and lost on restart. Update them after every round, draws included.
+- **Stats are saved after every round.** Rating, W-L-D and streaks are kept per nickname and updated after every round, draws and forfeits included. They're written to `stats.txt` (or `--stats FILE`; `--stats ""` keeps them in memory only) and loaded at startup. If the file can't be read cleanly at startup, the server keeps stats in memory for that run so it never overwrites the file.
 - **Test without the client.** `nc localhost 45455` works for every command. See above.
 - **Don't include `raylib.h` and `net.h` in one file.** Winsock and raylib clash on Windows.
 
