@@ -1,5 +1,5 @@
 /*
- * credits.h - who made the game: a credits roll over the title screen,
+ * credits.h - who made the game: a list over the title screen,
  * opened by its CREDITS button. The names are listed at the top of
  * credits.c.
  */
@@ -9,9 +9,8 @@
 typedef struct {
     int   open;
     float time;     /* seconds since it opened */
-    float scroll;   /* how far the list has rolled, canvas px */
+    float scroll;   /* how far the list has scrolled, canvas px */
     float target;   /* where scroll is easing to */
-    int   manual;   /* the player scrolled: it stops rolling by itself */
 } credits_roll;
 
 void credits_open(credits_roll *c);

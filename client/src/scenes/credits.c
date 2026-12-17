@@ -69,9 +69,7 @@ static const credit LIST[] = {
 #define PERSON_GAP  30.0f
 #define SECTION_GAP 36.0f    /* on top of PERSON_GAP */
 
-/* ---- Rolling ---- */
-#define ROLL_AFTER  2.5f     /* seconds to read the top before it moves */
-#define ROLL_SPEED  34.0f
+/* ---- Scrolling ---- */
 #define WHEEL_STEP  72.0f
 #define KEY_SPEED   420.0f
 
@@ -121,11 +119,7 @@ void credits_update(credits_roll *c, float dt)
     int keys = IsKeyDown(KEY_DOWN) - IsKeyDown(KEY_UP), key;
 
     c->time += dt;
-    if (wheel != 0.0f || keys)
-        c->manual = 1;
     c->target += (float)keys * KEY_SPEED * dt - wheel * WHEEL_STEP;
-    if (!c->manual && c->time > ROLL_AFTER)
-        c->target += ROLL_SPEED * dt;
     c->target = fmaxf(0.0f, fminf(c->target, max_scroll()));
     c->scroll += (c->target - c->scroll) * (1.0f - expf(-14.0f * dt));
 
@@ -172,7 +166,7 @@ static void draw_list(float scroll, float a)
     float y = LIST_TOP + EDGE;
     int i;
 
-    /* Moved as a whole, so it rolls smoothly instead of hopping along ui.c's pixel grid. */
+    /* Moved as a whole, so it scrolls smoothly instead of hopping along ui.c's pixel grid. */
     rlPushMatrix();
     rlTranslatef(0.0f, -scroll, 0.0f);
     for (i = 0; i < LIST_N; i++) {
