@@ -28,7 +28,8 @@ static const credit LIST[] = {
                                                                            "Saving and loading records" },
     { NULL,                          "Christian James Bayadog", "4Chronosx",  "Game server and matchmaking\n"
                                                                            "Message protocol and LAN discovery" },
-    { NULL,                          "Kyle Lee",                "Leh0000",    NULL },
+    { NULL,                          "Kyle Lee",                "Leh0000",    "Running live matches on the server\n"
+                                                                           "Ready check, turn clocks and results" },
     { NULL,                          "Warren Joseph Duterte",   "DripHard",   "Connecting the game to the server\n"
                                                                            "Finding servers on the network" },
     /* Every file and its link: assets/CREDITS.md. */
