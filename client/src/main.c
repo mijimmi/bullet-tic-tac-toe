@@ -11,7 +11,7 @@
  *                                           (see net/local_server.h)
  *
  * Keys: F11 borderless fullscreen, F2 color filter on/off, Esc leaves the
- * matchmaking queue.
+ * matchmaking queue or closes the credits or settings.
  *
  * Dev aids (environment variables):
  *   TTT_FILTER=0            start with the color filter off
@@ -40,8 +40,11 @@
 #include "raylib.h"
 #include "rlgl.h"
 
+#include "audio/music.h"
+#include "audio/sfx.h"
 #include "gfx/backdrop.h"
 #include "scenes/intro.h"
+#include "scenes/settings.h"
 #include "scenes/game.h"
 #include "scenes/match_found.h"
 #include "gfx/pieces.h"
@@ -122,6 +125,25 @@ static void send_line(net_client *net, local_server *local, const char *line)
         local_server_send(local, line, (long long)(GetTime() * 1000.0));
     else if (net)
         net_client_send(net, line);
+}
+
+/* The XO in the title bar and taskbar; the system picks the size it needs. */
+static void set_window_icon(void)
+{
+#ifndef __APPLE__   /* windows have no icons there */
+    static const int SIZES[] = { 16, 24, 32, 48 };
+    Image icons[4];
+    int i, n = 0;
+    for (i = 0; i < 4; i++) {
+        icons[n] = LoadImage(TextFormat("assets/ui/icon_%d.png", SIZES[i]));
+        if (IsImageValid(icons[n]))
+            n++;
+    }
+    if (n > 0)
+        SetWindowIcons(icons, n);
+    while (n > 0)
+        UnloadImage(icons[--n]);
+#endif
 }
 
 /* How long finding the server by broadcast may take before we give up. */
@@ -253,6 +275,9 @@ int main(int argc, char **argv)
     /* Assets are copied next to the executable by CMake. */
     ChangeDirectory(GetApplicationDirectory());
 
+    set_window_icon();
+    sfx_load();
+    settings_load();
     title_load(&title);
     pieces_load();
     lightning_init();
@@ -676,6 +701,23 @@ int main(int argc, char **argv)
             break;
         }
 
+        /* The menu's music comes in once the logo has landed, muffled behind
+         * the credits. The match's starts with the first board and plays on
+         * through the rematches. Silence for the first match-found screen,
+         * and while an alert is up. */
+        {
+            music_kind want = MUSIC_NONE;
+            if (alert.kind != ALERT_NONE)
+                want = MUSIC_NONE;
+            else if (current == SCENE_QUEUE || (current == SCENE_LOGIN && playing_out))
+                want = MUSIC_QUEUE;
+            else if (current == SCENE_LOGIN && title.time >= 1.0f)
+                want = MUSIC_MENU;
+            else if (current == SCENE_GAME || (current == SCENE_MATCH && mf.round > 1))
+                want = MUSIC_MATCH;
+            music_update(want, title.credits.open, dt);
+        }
+
         /* Your side owns the backdrop from the coin flip into the game. */
         {
             /* Your side's color takes the backdrop on the match-found screen and
@@ -761,6 +803,8 @@ int main(int argc, char **argv)
     pieces_unload();
     ui_font_unload();
     ui_icons_unload();
+    music_unload();
+    sfx_unload();
     game_unload();
     net_client_destroy(net);
     local_server_destroy(local);

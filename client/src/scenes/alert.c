@@ -6,6 +6,7 @@
 
 #include "raylib.h"
 
+#include "audio/sfx.h"
 #include "gfx/backdrop.h"
 #include "gfx/ui.h"
 
@@ -70,6 +71,7 @@ void alert_open(alert_scene *a, alert_kind kind, const char *foe_nick)
     a->kind = kind;
     if (foe_nick)
         snprintf(a->foe, sizeof a->foe, "%s", foe_nick);
+    sfx_play(kind == ALERT_YOU_DROPPED || kind == ALERT_FOE_DROPPED ? SFX_DISCONNECT : SFX_POPUP);
 }
 
 void alert_set_score(alert_scene *a, int wins, int losses, int draws)
@@ -109,9 +111,9 @@ alert_action alert_update(alert_scene *a, float dt)
         hand |= CheckCollisionPointRec(mouse, menu_button());
     SetMouseCursor(hand ? MOUSE_CURSOR_POINTING_HAND : MOUSE_CURSOR_DEFAULT);
 
-    if (ui_clicked(main_button(a)))
+    if (ui_pressed(main_button(a)))
         return foe_kind(a) ? ALERT_FIND_FOE : ALERT_TITLE;
-    if (foe_kind(a) && ui_clicked(menu_button()))
+    if (foe_kind(a) && ui_pressed(menu_button()))
         return ALERT_TITLE;
     if (foe_kind(a) && (IsKeyPressed(KEY_ENTER) || a->time >= ALERT_AUTO_S))
         return ALERT_FIND_FOE;

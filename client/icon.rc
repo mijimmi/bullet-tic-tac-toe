@@ -1,0 +1,2 @@
+/* The icon of ttt_client.exe. GLFW looks for this name and gives it to the window too. */
+GLFW_ICON ICON "icon.ico"

@@ -3,6 +3,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "audio/sfx.h"
 #include "gfx/backdrop.h"
 #include "gfx/fx.h"
 #include "raylib.h"
@@ -108,6 +109,7 @@ static float hitstop;      /* > 0: the action freezes on an impact for a moment 
 static float shake_amp, shake_until, shake_len;
 static float flash_red, flash_white;
 static int   fired[3];     /* slash 1 landed, slash 2 landed, smash */
+static int   swung[2];     /* the blade has started each slash */
 static int   overlay;      /* 1: drawn over the title (after Play), 0: on black */
 static fx_layer layer;
 
@@ -309,6 +311,7 @@ static void smash_lands(void)
     const Vector2 c = { CENTER_X, CENTER_Y };
     int i;
 
+    sfx_play(SFX_SMASH);
     flash_white = 1.0f;
     hitstop = 0.12f;
     shake(18.0f, 0.5f);
@@ -339,6 +342,7 @@ void intro_start(intro_mode mode)
     shake_amp = shake_until = shake_len = 0.0f;
     flash_red = flash_white = 0.0f;
     memset(fired, 0, sizeof fired);
+    memset(swung, 0, sizeof swung);
     memset(parts, 0, sizeof parts);
     crack_n = 0;
     make_slash(&slashes[0], (Vector2){ 128.0f, 150.0f }, (Vector2){ 512.0f, 530.0f }, 36.0f, SLASH1_AT);
@@ -371,6 +375,8 @@ int intro_update(float dt)
     }
     t += step;
 
+    if (!swung[0] && t >= SLASH1_AT) { swung[0] = 1; sfx_play(SFX_SLASH); }
+    if (!swung[1] && t >= SLASH2_AT) { swung[1] = 1; sfx_play_at(SFX_SLASH, 1.0f, 0.92f); }
     if (!fired[0] && t >= SLASH1_AT + SWEEP) { fired[0] = 1; slash_lands(&slashes[0]); }
     if (!fired[1] && t >= SLASH2_AT + SWEEP) { fired[1] = 1; slash_lands(&slashes[1]); }
     if (!fired[2] && t >= SMASH_AT)          { fired[2] = 1; smash_lands(); }

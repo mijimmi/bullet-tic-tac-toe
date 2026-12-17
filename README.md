@@ -49,13 +49,16 @@ server/              ttt_server
 client/              ttt_client
   src/main.c         window, scene switching, input
   include/  src/     grouped the same way on both sides:
-    scenes/          one screen each: intro, title, queue, match found, game
+    scenes/          one screen each: intro, title, settings, credits, queue, match found, game
     gfx/             backdrop, lightning, fx, pieces (board + X/O art, placeholders)
+    audio/           sfx: sound effects and how loud each one plays; music: menu, queue and match music
     net/             net_client: discovery + non-blocking TCP (no raylib here)
                      local_server: a fake server for --local (no raylib here)
 assets/              art, UI, fonts, sounds, music (see assets/README.md)
 tests/               unit tests (ctest)
-tools/               asset scripts (make_tock_smash.py bakes the smashed TOCK)
+tools/               asset scripts (make_tock_smash.py bakes the smashed TOCK,
+                     level_sfx.py trims and levels sound effects,
+                     make_icon.py packs the game icon)
 docs/                protocol, architecture, team split
 ```
 

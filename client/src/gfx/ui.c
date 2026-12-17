@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "audio/sfx.h"
+
 /* ---- Text on the pixel grid ------------------------------------------------------
  * Three tiers, picked by the size asked for:
  *   size < 12   TINY:  monogram at 1.5 canvas px per font pixel (capitals 10.5 px)
@@ -424,6 +426,14 @@ void ui_panel(Rectangle r, float alpha)
 int ui_clicked(Rectangle r)
 {
     return IsMouseButtonReleased(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(GetMousePosition(), r);
+}
+
+int ui_pressed(Rectangle r)
+{
+    if (!ui_clicked(r))
+        return 0;
+    sfx_play(SFX_BUTTON);
+    return 1;
 }
 
 int ui_button(Rectangle r, const char *label, Font font, float size, const ui_icon *icon,

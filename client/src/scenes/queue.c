@@ -46,7 +46,7 @@ int queue_update(void)
 {
     if (IsKeyPressed(KEY_ESCAPE))
         return 1;
-    return ui_clicked(MENU);
+    return ui_pressed(MENU);
 }
 
 void queue_draw(const player_profile *p, float time)
